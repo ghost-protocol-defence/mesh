@@ -1,6 +1,7 @@
 mod channel;
 mod fec;
 pub mod ffi;
+pub mod mesh;
 mod proto;
 mod rx;
 mod tx;
