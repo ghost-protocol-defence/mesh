@@ -2,7 +2,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, ValueEnum};
-use wfb_rs::{WFB_FRAME_TYPE_DATA, WFB_FRAME_TYPE_RTS, WfbRx, WfbRxConfig, WfbTx, WfbTxConfig};
+use wfb_rs::{WfbRx, WfbRxConfig, WfbTx, WfbTxConfig, WFB_FRAME_TYPE_DATA, WFB_FRAME_TYPE_RTS};
 
 fn parse_u32(s: &str) -> Result<u32, String> {
     let s = s.trim();
@@ -143,9 +143,15 @@ fn run_rx(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
 
     loop {
         match rx.recv(&mut buf, Duration::from_millis(200))? {
-            Some((n, _meta)) => {
+            Some((n, meta)) => {
                 bytes_interval += n as u64;
                 packets_interval += 1;
+                if packets_total % 100 == 0 {
+                    eprintln!(
+                        "dbg: seq={} rssi0={} bw={} mcs={} freq={}",
+                        meta.seq, meta.rssi[0], meta.bandwidth, meta.mcs_index, meta.freq,
+                    );
+                }
                 bytes_total += n as u64;
                 packets_total += 1;
             }

@@ -1,6 +1,7 @@
+use crate::fec::WfbFecDecoder;
 use crate::proto::{
-    IEE80211_HEADER_LEN, WFB_PROTO_VERSION, WfbError, WfbFrameHeader, WfbRxConfig, WfbRxMeta,
-    compute_max_payload,
+    compute_max_payload, WfbError, WfbFecConfig, WfbFrameHeader, WfbRxConfig, WfbRxMeta,
+    IEE80211_HEADER_LEN, WFB_FLAG_FEC, WFB_FLAG_HEARTBEAT, WFB_PROTO_VERSION,
 };
 
 use libc::{c_int, poll, pollfd};
@@ -253,6 +254,8 @@ pub struct WfbRx {
 
     fd: c_int,
     pcap: pcap::Capture<pcap::Active>,
+
+    fec_decoder: Option<WfbFecDecoder>,
 }
 
 impl WfbRx {
@@ -315,7 +318,15 @@ impl WfbRx {
             ring_meta: vec![WfbRxMeta::default(); ring_size],
             fd,
             pcap: cap,
+            fec_decoder: None,
         })
+    }
+
+    /// Enable FEC decoding on this RX instance.
+    pub fn enable_fec(&mut self, fec_config: WfbFecConfig) -> Result<(), WfbError> {
+        let decoder = WfbFecDecoder::new(fec_config)?;
+        self.fec_decoder = Some(decoder);
+        Ok(())
     }
 
     fn enqueue_decoded(&mut self, payload: &[u8], meta: &WfbRxMeta) {
@@ -365,11 +376,15 @@ impl WfbRx {
                     let _ = self.parse_and_enqueue_one_packet(&data);
                 }
                 Err(_) => {
-                    // In nonblock mode, errors when nothing is available are expected.
-                    // We interpret all pcap errors as "stop draining" here.
                     break;
                 }
             };
+        }
+        if let Some(ref mut dec) = self.fec_decoder {
+            let expired = dec.drain_expired();
+            for (pl, m) in expired {
+                self.enqueue_decoded(&pl, &m);
+            }
         }
         Ok(())
     }
@@ -445,7 +460,18 @@ impl WfbRx {
         meta.antenna_count = radiotap.ant_count;
         meta.truncated = false;
 
-        self.enqueue_decoded(payload, &meta);
+        if (sh.flags & WFB_FLAG_HEARTBEAT) != 0 {
+            self.enqueue_decoded(payload, &meta);
+        } else if (sh.flags & WFB_FLAG_FEC) != 0 {
+            if let Some(ref mut dec) = self.fec_decoder {
+                let decoded = dec.feed_shard(payload, &meta);
+                for (pl, m) in decoded {
+                    self.enqueue_decoded(&pl, &m);
+                }
+            }
+        } else {
+            self.enqueue_decoded(payload, &meta);
+        }
         Ok(())
     }
 

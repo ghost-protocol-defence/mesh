@@ -1,9 +1,9 @@
-use crate::proto::{WfbError, WfbRxConfig, WfbRxMeta, WfbTxConfig, compute_max_payload};
+use crate::proto::{compute_max_payload, WfbError, WfbRxConfig, WfbRxMeta, WfbTxConfig};
 use crate::{WfbRx, WfbTx};
 
 use libc::c_char;
 use std::ffi::CStr;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
 use std::time::Duration;
 
@@ -120,7 +120,10 @@ pub extern "C" fn wfb_rs_max_payload() -> usize {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn wfb_tx_open(cfg: *const wfb_tx_config, out_handle: *mut *mut wfb_tx_handle) -> i32 {
+pub extern "C" fn wfb_tx_open(
+    cfg: *const wfb_tx_config,
+    out_handle: *mut *mut wfb_tx_handle,
+) -> i32 {
     run_ffi(|| {
         if cfg.is_null() || out_handle.is_null() {
             return WFB_RS_ERR_NULL_PTR;
@@ -194,7 +197,10 @@ pub extern "C" fn wfb_tx_send(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn wfb_rx_open(cfg: *const wfb_rx_config, out_handle: *mut *mut wfb_rx_handle) -> i32 {
+pub extern "C" fn wfb_rx_open(
+    cfg: *const wfb_rx_config,
+    out_handle: *mut *mut wfb_rx_handle,
+) -> i32 {
     run_ffi(|| {
         if cfg.is_null() || out_handle.is_null() {
             return WFB_RS_ERR_NULL_PTR;
