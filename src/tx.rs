@@ -1,6 +1,8 @@
+use crate::fec::WfbFecEncoder;
 use crate::proto::{
-    WFB_FRAME_TYPE_DATA, WFB_FRAME_TYPE_RTS, WFB_PROTO_VERSION, WfbError, WfbFrameHeader,
-    WfbTxConfig, compute_max_payload,
+    compute_max_payload, WfbError, WfbFecConfig, WfbFrameHeader, WfbTxConfig, WFB_FLAG_FEC,
+    WFB_FLAG_FEC_BLOCK_END, WFB_FLAG_FEC_PARITY, WFB_FLAG_HEARTBEAT, WFB_FRAME_TYPE_DATA,
+    WFB_FRAME_TYPE_RTS, WFB_PROTO_VERSION,
 };
 
 use libc::{c_char, c_int};
@@ -54,6 +56,9 @@ pub struct WfbTx {
     ieee_hdr: [u8; IEEE80211_HEADER_LEN],
 
     radiotap_ht: [u8; RADIOTAP_HEADER_HT_LEN],
+
+    fec_encoder: Option<WfbFecEncoder>,
+    fec_seq_base: u32,
 }
 
 impl WfbTx {
@@ -162,7 +167,6 @@ impl WfbTx {
         }
         let mut mcs_index = cfg.mcs_index;
         if mcs_index == 0 {
-            // Keep default-ish behavior from the C++ code.
             mcs_index = 1;
         }
         let bandwidth = if cfg.bandwidth == 0 {
@@ -180,12 +184,12 @@ impl WfbTx {
             ieee80211_seq: 0,
             ieee_hdr: IEEE80211_HEADER_TEMPLATE,
             radiotap_ht: RADIOTAP_HT_TEMPLATE,
+            fec_encoder: None,
+            fec_seq_base: 0,
         };
 
-        // Patch frame control (matches intended behavior from wifibroadcast.hpp constants).
         tx.ieee_hdr[0] = tx.frame_type;
 
-        // Patch stream_id into synthetic MAC addresses.
         let stream_id_be = tx.stream_id.to_be_bytes();
         tx.ieee_hdr[SRC_MAC_THIRD_BYTE..SRC_MAC_THIRD_BYTE + 4].copy_from_slice(&stream_id_be);
         tx.ieee_hdr[DST_MAC_THIRD_BYTE..DST_MAC_THIRD_BYTE + 4].copy_from_slice(&stream_id_be);
@@ -195,34 +199,78 @@ impl WfbTx {
         Ok(tx)
     }
 
+    /// Enable FEC on this TX instance.
+    pub fn enable_fec(&mut self, fec_config: WfbFecConfig, start_seq: u32) -> Result<(), WfbError> {
+        let encoder = WfbFecEncoder::new(fec_config)?;
+        self.fec_encoder = Some(encoder);
+        self.fec_seq_base = start_seq;
+        Ok(())
+    }
+
+    /// Disable FEC — flushes any buffered payloads first.
+    pub fn disable_fec(&mut self) {
+        if let Some(mut enc) = self.fec_encoder.take() {
+            if let Some(shards) = enc.flush() {
+                let base = self.fec_seq_base;
+                for (pos, shard) in shards.iter().enumerate() {
+                    let flags = WFB_FLAG_FEC
+                        | if pos >= crate::proto::FEC_DATA_SHARDS {
+                            WFB_FLAG_FEC_PARITY
+                        } else {
+                            0
+                        }
+                        | if pos == crate::proto::FEC_TOTAL_SHARDS - 1 {
+                            WFB_FLAG_FEC_BLOCK_END
+                        } else {
+                            0
+                        };
+                    let _ = self.send_raw(shard, base + pos as u32, flags);
+                }
+                self.fec_seq_base = base + crate::proto::FEC_TOTAL_SHARDS as u32;
+            }
+        }
+    }
+
+    /// Flush any pending FEC block (partial block).
+    pub fn flush_fec(&mut self) {
+        if let Some(ref mut enc) = self.fec_encoder {
+            if let Some(shards) = enc.flush() {
+                let base = self.fec_seq_base;
+                for (pos, shard) in shards.iter().enumerate() {
+                    let flags = WFB_FLAG_FEC
+                        | if pos >= crate::proto::FEC_DATA_SHARDS {
+                            WFB_FLAG_FEC_PARITY
+                        } else {
+                            0
+                        }
+                        | if pos == crate::proto::FEC_TOTAL_SHARDS - 1 {
+                            WFB_FLAG_FEC_BLOCK_END
+                        } else {
+                            0
+                        };
+                    let _ = self.send_raw(shard, base + pos as u32, flags);
+                }
+                self.fec_seq_base = base + crate::proto::FEC_TOTAL_SHARDS as u32;
+            }
+        }
+    }
+
     pub fn close(self) {
         unsafe {
             libc::close(self.fd);
         }
     }
 
-    pub fn send(&mut self, payload: &[u8], seq: u32) -> Result<(), WfbError> {
-        if payload.is_empty() {
-            // WFB-rs still allows len=0, so keep it as-is.
-        }
-        let max_payload = compute_max_payload();
-        if payload.len() > max_payload {
-            return Err(WfbError::InvalidArgument(format!(
-                "payload too large: {} > {}",
-                payload.len(),
-                max_payload
-            )));
-        }
-
+    /// Low-level: inject one complete frame (radiotap + 802.11 + WFB header + payload).
+    fn send_raw(&mut self, payload: &[u8], seq: u32, flags: u8) -> Result<(), WfbError> {
         let hdr = WfbFrameHeader {
             version: WFB_PROTO_VERSION,
             seq,
             payload_len: payload.len() as u16,
-            flags: 0,
+            flags,
         };
         let hdr_bytes = hdr.encode();
 
-        // Update 802.11 sequence number in the synthetic header.
         let seq16 = self.ieee80211_seq;
         self.ieee_hdr[FRAME_SEQ_LB] = (seq16 & 0xff) as u8;
         self.ieee_hdr[FRAME_SEQ_HB] = ((seq16 >> 8) & 0xff) as u8;
@@ -255,6 +303,54 @@ impl WfbTx {
             return Err(io::Error::last_os_error().into());
         }
         Ok(())
+    }
+
+    /// Send a WFB frame.
+    ///
+    /// When FEC is enabled (via `enable_fec`), this buffers the payload and
+    /// transmits it as part of an RS(8+4) block. The parity shards are transmitted
+    /// automatically once 8 data frames have been accumulated.
+    pub fn send(&mut self, payload: &[u8], seq: u32) -> Result<(), WfbError> {
+        if let Some(ref mut enc) = self.fec_encoder {
+            let max_pl = compute_max_payload();
+            if payload.len() > max_pl {
+                return Err(WfbError::InvalidArgument(format!(
+                    "payload too large: {} > {}",
+                    payload.len(),
+                    max_pl
+                )));
+            }
+            if let Some(shards) = enc.feed(payload.to_vec(), seq) {
+                let base = self.fec_seq_base;
+                for (pos, shard) in shards.iter().enumerate() {
+                    let mut flags = WFB_FLAG_FEC;
+                    if pos >= crate::proto::FEC_DATA_SHARDS {
+                        flags |= WFB_FLAG_FEC_PARITY;
+                    }
+                    if pos == crate::proto::FEC_TOTAL_SHARDS - 1 {
+                        flags |= WFB_FLAG_FEC_BLOCK_END;
+                    }
+                    self.send_raw(shard, base + pos as u32, flags)?;
+                }
+                self.fec_seq_base = base + crate::proto::FEC_TOTAL_SHARDS as u32;
+            }
+            Ok(())
+        } else {
+            let max_payload = compute_max_payload();
+            if payload.len() > max_payload {
+                return Err(WfbError::InvalidArgument(format!(
+                    "payload too large: {} > {}",
+                    payload.len(),
+                    max_payload
+                )));
+            }
+            self.send_raw(payload, seq, 0)
+        }
+    }
+
+    /// Send a heartbeat frame with given payload bytes.
+    pub fn send_heartbeat(&mut self, heartbeat_payload: &[u8], seq: u32) -> Result<(), WfbError> {
+        self.send_raw(heartbeat_payload, seq, WFB_FLAG_HEARTBEAT)
     }
 }
 

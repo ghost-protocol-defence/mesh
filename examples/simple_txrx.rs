@@ -3,7 +3,7 @@ use std::thread;
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
-use wfb_rs::{WFB_FRAME_TYPE_DATA, WFB_FRAME_TYPE_RTS, WfbRxConfig, WfbTx, WfbTxConfig};
+use wfb_rs::{WfbRxConfig, WfbTx, WfbTxConfig, WFB_FRAME_TYPE_DATA, WFB_FRAME_TYPE_RTS};
 
 fn parse_u32(s: &str) -> Result<u32, String> {
     let s = s.trim();
@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stream_id: args.stream_id,
         frame_type: args.mode.frame_type(),
         mcs_index: 1,
-        bandwidth: 40,
+        bandwidth: 20,
     };
 
     let rx_cfg = WfbRxConfig {

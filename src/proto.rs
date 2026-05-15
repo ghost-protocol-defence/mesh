@@ -9,6 +9,23 @@ pub const WFB_FRAME_TYPE_RTS: u8 = 0xb4;
 
 const WFB_PLAINTEXT_HDR_LEN: usize = 1 + 4 + 2 + 1;
 
+// ---------------------------------------------------------------------------
+// FEC constants — Reed-Solomon (8+4) = 12 shards per block
+// ---------------------------------------------------------------------------
+pub const FEC_DATA_SHARDS: usize = 8;
+pub const FEC_PARITY_SHARDS: usize = 4;
+pub const FEC_TOTAL_SHARDS: usize = FEC_DATA_SHARDS + FEC_PARITY_SHARDS; // 12
+
+// ---------------------------------------------------------------------------
+// Flags byte bit assignments (wire protocol)
+// ---------------------------------------------------------------------------
+pub const WFB_FLAG_FEC: u8 = 0x01; // bit 0: frame belongs to an FEC block
+pub const WFB_FLAG_FEC_PARITY: u8 = 0x02; // bit 1: this is a parity shard (vs data)
+pub const WFB_FLAG_FEC_BLOCK_END: u8 = 0x04; // bit 2: last shard of the FEC block
+pub const WFB_FLAG_HEARTBEAT: u8 = 0x80; // bit 7: heartbeat / management frame
+
+pub const FEC_DEFAULT_BLOCK_TIMEOUT_MS: u64 = 50;
+
 pub const IEE80211_HEADER_LEN: usize = 24;
 
 const WIFI_MTU: usize = 4045;
@@ -48,6 +65,34 @@ pub struct WfbRxConfig {
     pub rcv_buf_size: Option<i32>,
     pub ignore_self_injected: bool,
     pub ring_size: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WfbFecConfig {
+    pub data_shards: usize,
+    pub parity_shards: usize,
+    pub block_timeout_ms: u64,
+    pub shard_size: usize,
+}
+
+impl Default for WfbFecConfig {
+    fn default() -> Self {
+        Self {
+            data_shards: FEC_DATA_SHARDS,
+            parity_shards: FEC_PARITY_SHARDS,
+            block_timeout_ms: FEC_DEFAULT_BLOCK_TIMEOUT_MS,
+            shard_size: 1400,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WfbChannelConfig {
+    pub iface: String,
+    pub node_id: u32,
+    pub candidate_channels: Vec<u8>,
+    pub bad_noise_threshold: i8,
+    pub heartbeat_interval_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
