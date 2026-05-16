@@ -1,10 +1,9 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::RwLock;
 
-use crate::mesh::protocol::{MeshPacket, MESH_FRAME_SIZE};
+use crate::mesh::protocol::{MeshPacket, BROADCAST_NODE_ID, MESH_FRAME_SIZE};
 
 const DEDUP_CAPACITY: usize = 4096;
-pub const BROADCAST_NODE_ID: u8 = 255;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoutingAction {
