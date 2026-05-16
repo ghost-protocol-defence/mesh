@@ -1,8 +1,9 @@
+use crate::cipher::WfbCipher;
 use crate::fec::WfbFecEncoder;
 use crate::proto::{
-    compute_max_payload, WfbError, WfbFecConfig, WfbFrameHeader, WfbTxConfig, WFB_FLAG_FEC,
-    WFB_FLAG_FEC_BLOCK_END, WFB_FLAG_FEC_PARITY, WFB_FLAG_HEARTBEAT, WFB_FRAME_TYPE_DATA,
-    WFB_FRAME_TYPE_RTS, WFB_PROTO_VERSION,
+    compute_max_payload, WfbError, WfbFecConfig, WfbFrameHeader, WfbTxConfig, WFB_FLAG_ENCRYPTED,
+    WFB_FLAG_FEC, WFB_FLAG_FEC_BLOCK_END, WFB_FLAG_FEC_PARITY, WFB_FLAG_HEARTBEAT,
+    WFB_FRAME_TYPE_DATA, WFB_FRAME_TYPE_RTS, WFB_PROTO_VERSION,
 };
 
 use libc::{c_char, c_int};
@@ -59,6 +60,8 @@ pub struct WfbTx {
 
     fec_encoder: Option<WfbFecEncoder>,
     fec_seq_base: u32,
+
+    cipher: Option<WfbCipher>,
 }
 
 impl WfbTx {
@@ -186,6 +189,7 @@ impl WfbTx {
             radiotap_ht: RADIOTAP_HT_TEMPLATE,
             fec_encoder: None,
             fec_seq_base: 0,
+            cipher: None,
         };
 
         tx.ieee_hdr[0] = tx.frame_type;
@@ -205,6 +209,10 @@ impl WfbTx {
         self.fec_encoder = Some(encoder);
         self.fec_seq_base = start_seq;
         Ok(())
+    }
+
+    pub fn enable_encryption(&mut self, key: &[u8; 32]) {
+        self.cipher = Some(WfbCipher::new(key));
     }
 
     /// Disable FEC — flushes any buffered payloads first.
@@ -305,25 +313,28 @@ impl WfbTx {
         Ok(())
     }
 
-    /// Send a WFB frame.
-    ///
-    /// When FEC is enabled (via `enable_fec`), this buffers the payload and
-    /// transmits it as part of an RS(8+4) block. The parity shards are transmitted
-    /// automatically once 8 data frames have been accumulated.
     pub fn send(&mut self, payload: &[u8], seq: u32) -> Result<(), WfbError> {
+        let max_pl = compute_max_payload();
+        if payload.len() > max_pl {
+            return Err(WfbError::InvalidArgument(format!(
+                "payload too large: {} > {}",
+                payload.len(),
+                max_pl
+            )));
+        }
+
+        let (wire_payload, wire_flags) = if let Some(ref cipher) = self.cipher {
+            let encrypted = cipher.encrypt(payload, self.stream_id, seq)?;
+            (encrypted, WFB_FLAG_ENCRYPTED)
+        } else {
+            (payload.to_vec(), 0u8)
+        };
+
         if let Some(ref mut enc) = self.fec_encoder {
-            let max_pl = compute_max_payload();
-            if payload.len() > max_pl {
-                return Err(WfbError::InvalidArgument(format!(
-                    "payload too large: {} > {}",
-                    payload.len(),
-                    max_pl
-                )));
-            }
-            if let Some(shards) = enc.feed(payload.to_vec(), seq) {
+            if let Some(shards) = enc.feed(wire_payload, seq) {
                 let base = self.fec_seq_base;
                 for (pos, shard) in shards.iter().enumerate() {
-                    let mut flags = WFB_FLAG_FEC;
+                    let mut flags = WFB_FLAG_FEC | wire_flags;
                     if pos >= crate::proto::FEC_DATA_SHARDS {
                         flags |= WFB_FLAG_FEC_PARITY;
                     }
@@ -336,15 +347,7 @@ impl WfbTx {
             }
             Ok(())
         } else {
-            let max_payload = compute_max_payload();
-            if payload.len() > max_payload {
-                return Err(WfbError::InvalidArgument(format!(
-                    "payload too large: {} > {}",
-                    payload.len(),
-                    max_payload
-                )));
-            }
-            self.send_raw(payload, seq, 0)
+            self.send_raw(&wire_payload, seq, wire_flags)
         }
     }
 

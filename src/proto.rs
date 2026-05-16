@@ -23,6 +23,9 @@ pub const WFB_FLAG_FEC: u8 = 0x01; // bit 0: frame belongs to an FEC block
 pub const WFB_FLAG_FEC_PARITY: u8 = 0x02; // bit 1: this is a parity shard (vs data)
 pub const WFB_FLAG_FEC_BLOCK_END: u8 = 0x04; // bit 2: last shard of the FEC block
 pub const WFB_FLAG_HEARTBEAT: u8 = 0x80; // bit 7: heartbeat / management frame
+pub const WFB_FLAG_ENCRYPTED: u8 = 0x08;
+
+pub const ENCRYPTION_OVERHEAD: usize = 16; // AEAD tag bytes (ChaCha20-Poly1305)
 
 pub const FEC_DEFAULT_BLOCK_TIMEOUT_MS: u64 = 50;
 
@@ -32,7 +35,8 @@ const WIFI_MTU: usize = 4045;
 
 pub fn compute_max_payload() -> usize {
     // WIFI_MTU intentionally excludes radiotap bytes from its MTU reasoning.
-    WIFI_MTU - IEE80211_HEADER_LEN - WFB_PLAINTEXT_HDR_LEN
+    // Reserve space for AEAD tag so encrypted frames always fit.
+    WIFI_MTU - IEE80211_HEADER_LEN - WFB_PLAINTEXT_HDR_LEN - ENCRYPTION_OVERHEAD
 }
 
 #[derive(Debug, Error)]
