@@ -38,7 +38,7 @@ pub struct RFModel {
 impl RFModel {
     pub fn new() -> Self {
         Self {
-            base_rssi_1m: -35.0,
+            base_rssi_1m: -42.0,
             jamming_zones: Vec::new(),
             noise_floor: -95,
         }

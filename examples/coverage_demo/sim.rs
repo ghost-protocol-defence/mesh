@@ -1,80 +1,96 @@
-use std::sync::Arc;
-
 use macroquad::math::Vec2;
 use macroquad::rand::gen_range;
 
-use wfb_rs::mesh::{
-    AckManager, BeaconService, MeshPacket, NeighborTable, PathRouter, Router, RoutingAction,
-};
+use wfb_rs::mesh::{ForwardPolicy, MeshPacket, NodeActor, MESH_FRAME_SIZE};
 
 use crate::coverage::{CoverageMap, ZONES};
-use crate::movement::{AutoMover, CoverageMover};
+use crate::movement::AutoMover;
+use crate::radio::SimulatedChannel;
 use crate::rf::RFModel;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RoutingMode {
+    Standard,
+    Improved,
+}
+
+pub struct BandwidthStats {
+    pub packets_originated: u64,
+    pub forward_hops: u64,
+    pub packets_delivered: u64,
+    pub bytes_on_air: u64,
+    pub congestion_drops: u64,
+}
+
+impl BandwidthStats {
+    pub fn delivery_ratio(&self) -> f32 {
+        if self.packets_originated == 0 {
+            return 0.0;
+        }
+        self.packets_delivered as f32 / self.packets_originated as f32 * 100.0
+    }
+
+    pub fn overhead_ratio(&self) -> f32 {
+        if self.packets_delivered == 0 {
+            return 0.0;
+        }
+        (self.packets_originated + self.forward_hops) as f32 / self.packets_delivered as f32
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NodeRole {
     Controllable,
     Coverage,
+    Relay,
 }
 
 pub struct MeshNode {
     pub node_id: u8,
     pub role: NodeRole,
     pub pos: Vec2,
-    pub next_seq: u32,
-    pub router: Router,
-    pub path_router: PathRouter,
-    pub beacon: BeaconService,
-    pub ack: AckManager,
+    pub actor: NodeActor,
     pub outbox: Vec<MeshPacket>,
     pub inbox: Vec<(MeshPacket, i8, Vec2)>,
-    pub coverage_mover: Option<CoverageMover>,
     pub auto_mover: Option<AutoMover>,
 }
 
 impl MeshNode {
-    fn new(
-        node_id: u8,
-        role: NodeRole,
-        pos: Vec2,
-        zone: Option<(f32, f32, f32, f32)>,
-        bounds: (f32, f32, f32, f32),
-    ) -> Self {
-        let table = Arc::new(NeighborTable::new());
-        let beacon = BeaconService::with_table(node_id, table.clone());
-        let path_router = PathRouter::new(table);
-        let (coverage_mover, auto_mover) = match role {
-            NodeRole::Coverage => {
-                let (x_min, x_max, y_min, y_max) = zone.unwrap_or(bounds);
-                (Some(CoverageMover::new(x_min, x_max, y_min, y_max)), None)
-            }
-            NodeRole::Controllable => (
-                None,
-                Some(AutoMover::new(bounds.0, bounds.1, bounds.2, bounds.3)),
-            ),
-        };
+    fn new(node_id: u8, role: NodeRole, pos: Vec2, bounds: (f32, f32, f32, f32)) -> Self {
         Self {
             node_id,
             role,
             pos,
-            next_seq: 1,
-            router: Router::new(),
-            path_router,
-            beacon,
-            ack: AckManager::new(),
+            actor: NodeActor::new(node_id),
             outbox: Vec::new(),
             inbox: Vec::new(),
-            coverage_mover,
-            auto_mover,
+            // Controllable nodes are user-driven only; auto-wandering defeats user input
+            // and makes relay bridge targets unpredictable.
+            auto_mover: match role {
+                NodeRole::Controllable => None,
+                _ => Some(AutoMover::new(bounds.0, bounds.1, bounds.2, bounds.3)),
+            },
         }
+    }
+}
+
+fn move_toward(pos: &mut Vec2, target: Vec2, speed: f32, bounds: (f32, f32, f32, f32)) {
+    let dir = target - *pos;
+    let dist = dir.length();
+    if dist > 0.5 {
+        let step = (dir / dist) * speed;
+        pos.x = (pos.x + step.x).clamp(bounds.0, bounds.1);
+        pos.y = (pos.y + step.y).clamp(bounds.2, bounds.3);
     }
 }
 
 pub struct CoverageSim {
     pub nodes: Vec<MeshNode>,
-    pub rf: RFModel,
+    pub channel: SimulatedChannel,
     pub coverage_map: CoverageMap,
     pub tick_count: u64,
+    pub stats: BandwidthStats,
+    pub mode: RoutingMode,
 }
 
 impl CoverageSim {
@@ -84,39 +100,64 @@ impl CoverageSim {
 
         let mut sim = Self {
             nodes: Vec::with_capacity(10),
-            rf: RFModel::new(),
+            channel: SimulatedChannel::new(RFModel::new()),
             coverage_map,
             tick_count: 0,
+            stats: BandwidthStats {
+                packets_originated: 0,
+                forward_hops: 0,
+                packets_delivered: 0,
+                bytes_on_air: 0,
+                congestion_drops: 0,
+            },
+            mode: RoutingMode::Standard,
         };
 
         sim.nodes.push(MeshNode::new(
             0,
             NodeRole::Controllable,
             Vec2::new(200.0, 200.0),
-            None,
             bounds,
         ));
         sim.nodes.push(MeshNode::new(
             1,
             NodeRole::Controllable,
             Vec2::new(800.0, 600.0),
-            None,
             bounds,
         ));
 
         for (i, zone) in ZONES.iter().enumerate() {
             let zone_center_x = (zone.0 + zone.1) / 2.0 + gen_range(-40.0, 40.0);
             let zone_center_y = (zone.2 + zone.3) / 2.0 + gen_range(-40.0, 40.0);
+            let role = if i == 2 || i == 5 { NodeRole::Relay } else { NodeRole::Coverage };
+            let node_bounds = if role == NodeRole::Coverage {
+                (zone.0.max(20.0), zone.1.min(980.0), zone.2.max(20.0), zone.3.min(780.0))
+            } else {
+                bounds
+            };
             sim.nodes.push(MeshNode::new(
                 (i + 2) as u8,
-                NodeRole::Coverage,
+                role,
                 Vec2::new(zone_center_x, zone_center_y),
-                Some(*zone),
-                bounds,
+                node_bounds,
             ));
         }
 
         sim
+    }
+
+    pub fn toggle_mode(&mut self) {
+        self.mode = match self.mode {
+            RoutingMode::Standard => RoutingMode::Improved,
+            RoutingMode::Improved => RoutingMode::Standard,
+        };
+        self.stats = BandwidthStats {
+            packets_originated: 0,
+            forward_hops: 0,
+            packets_delivered: 0,
+            bytes_on_air: 0,
+            congestion_drops: 0,
+        };
     }
 
     pub fn get_node_mut(&mut self, id: u8) -> Option<&mut MeshNode> {
@@ -124,14 +165,33 @@ impl CoverageSim {
     }
 
     fn update_movement(&mut self) {
-        for node in &mut self.nodes {
-            match node.role {
-                NodeRole::Coverage => {
-                    if let Some(ref mut mover) = node.coverage_mover {
+        let mode = self.mode;
+        let ctrl0_pos = self.nodes.iter().find(|n| n.node_id == 0).map(|n| n.pos);
+        let ctrl1_pos = self.nodes.iter().find(|n| n.node_id == 1).map(|n| n.pos);
+
+        for node in self.nodes.iter_mut() {
+            match (node.role, mode) {
+                (NodeRole::Relay, RoutingMode::Improved) => {
+                    if let (Some(p0), Some(p1)) = (ctrl0_pos, ctrl1_pos) {
+                        // Relay nodes converge to the midpoint ± a perpendicular offset so they
+                        // sit equidistant from both ctrl nodes and provide redundant paths.
+                        let mid = (p0 + p1) * 0.5;
+                        let diff = p1 - p0;
+                        let len = diff.length();
+                        let target = if len > 1.0 {
+                            let dir = diff / len;
+                            let perp = Vec2::new(-dir.y, dir.x);
+                            let offset = if node.node_id == 4 { 60.0_f32 } else { -60.0_f32 };
+                            mid + perp * offset
+                        } else {
+                            mid
+                        };
+                        move_toward(&mut node.pos, target, 2.0, (20.0, 980.0, 20.0, 780.0));
+                    } else if let Some(ref mut mover) = node.auto_mover {
                         mover.update(&mut node.pos);
                     }
                 }
-                NodeRole::Controllable => {
+                _ => {
                     if let Some(ref mut mover) = node.auto_mover {
                         mover.update(&mut node.pos);
                     }
@@ -166,67 +226,55 @@ impl CoverageSim {
     }
 
     fn deliver_transmissions(&mut self, all_tx: &[(usize, MeshPacket)]) {
-        for &(sender_idx, ref packet) in all_tx {
-            let sender_pos = self.nodes[sender_idx].pos;
-            for (receiver_idx, node) in self.nodes.iter_mut().enumerate() {
-                if receiver_idx == sender_idx {
-                    continue;
-                }
-                let rssi = self.rf.calc_rssi(sender_pos, node.pos);
-                if rssi > self.rf.noise_floor {
-                    node.inbox.push((*packet, rssi, sender_pos));
-                }
-            }
+        let positions: Vec<Vec2> = self.nodes.iter().map(|n| n.pos).collect();
+        let deliveries = self.channel.deliver(all_tx, &positions, &mut self.stats.congestion_drops);
+        for (receiver_idx, packet, rssi, sender_pos) in deliveries {
+            self.nodes[receiver_idx].inbox.push((packet, rssi, sender_pos));
         }
     }
 
     fn process_inbound(&mut self) {
+        let tick = self.tick_count;
+        let mode = self.mode;
         let nodes_len = self.nodes.len();
         for i in 0..nodes_len {
-            let inbox: Vec<(MeshPacket, i8, Vec2)> = self.nodes[i].inbox.drain(..).collect();
-            for (mut pkt, rssi, _sender_pos) in inbox {
-                let src = pkt.src_node_id;
-                let dst = pkt.dst_node_id;
+            let inbox: Vec<(MeshPacket, i8)> = self.nodes[i]
+                .inbox
+                .drain(..)
+                .map(|(p, rssi, _)| (p, rssi))
+                .collect();
 
-                self.nodes[i].beacon.handle_inbound(&pkt, rssi);
-                self.nodes[i].path_router.learn_from_packet(src);
+            let policy = match mode {
+                RoutingMode::Standard => ForwardPolicy::AlwaysForward,
+                RoutingMode::Improved => match self.nodes[i].role {
+                    NodeRole::Relay => ForwardPolicy::AlwaysForward,
+                    // Coverage and controllable nodes never relay — only the relay backbone does.
+                    // This keeps simultaneous transmitters to 2 (the two relay nodes) instead of
+                    // 9 (full flood), dropping ALOHA collision rate from ~90% to ~50%.
+                    _ => ForwardPolicy::NeverForward,
+                },
+            };
 
-                if self.nodes[i].ack.handle_ack(&pkt).is_some() {
-                    continue;
-                }
+            let out = self.nodes[i].actor.step(tick, &inbox, policy);
 
-                match self.nodes[i]
-                    .router
-                    .process(&mut pkt, self.nodes[i].node_id)
-                {
-                    RoutingAction::Accept => {
-                        if dst == self.nodes[i].node_id {
-                            let ack_pkt = AckManager::build_ack(
-                                src,
-                                pkt.get_seq(),
-                                self.nodes[i].node_id,
-                                self.nodes[i].next_seq,
-                            );
-                            self.nodes[i].next_seq = self.nodes[i].next_seq.wrapping_add(1);
-                            self.nodes[i].outbox.push(ack_pkt);
-                        }
-                    }
-                    RoutingAction::Forward => {
-                        let remaining_ttl = pkt.get_ttl();
-                        match self.nodes[i].path_router.route(
-                            dst,
-                            self.nodes[i].node_id,
-                            remaining_ttl,
-                        ) {
-                            RoutingAction::Forward => {
-                                self.nodes[i].outbox.push(pkt);
-                            }
-                            _ => {}
-                        }
-                    }
-                    RoutingAction::Drop => {}
-                }
-            }
+            self.stats.packets_delivered += out.delivered.len() as u64;
+            self.stats.forward_hops += out.forwarded as u64;
+
+            self.nodes[i].outbox.extend(out.transmit);
+        }
+    }
+
+    fn inject_data(&mut self) {
+        if self.tick_count % 20 != 0 {
+            return;
+        }
+        let src = if (self.tick_count / 20) % 2 == 0 { 0u8 } else { 1u8 };
+        let dst = 1 - src;
+        let idx = self.nodes.iter().position(|n| n.node_id == src);
+        if let Some(i) = idx {
+            let pkt = self.nodes[i].actor.originate(dst);
+            self.nodes[i].outbox.push(pkt);
+            self.stats.packets_originated += 1;
         }
     }
 
@@ -242,12 +290,10 @@ impl CoverageSim {
         self.tick_count += 1;
 
         self.update_movement();
-
-        for node in &mut self.nodes {
-            node.path_router.evict_stale();
-        }
+        self.inject_data();
 
         let all_tx = self.collect_transmissions();
+        self.stats.bytes_on_air += all_tx.len() as u64 * MESH_FRAME_SIZE as u64;
         self.deliver_transmissions(&all_tx);
         self.process_inbound();
 
