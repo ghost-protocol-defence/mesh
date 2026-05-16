@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::proto::FEC_PARITY_SHARDS;
 use crate::proto::{WfbError, WfbFecConfig, WfbRxMeta, FEC_DATA_SHARDS, FEC_TOTAL_SHARDS};
 use reed_solomon_erasure::galois_8::ReedSolomon;
 use std::collections::HashMap;
@@ -327,7 +329,7 @@ mod tests {
     fn make_config() -> WfbFecConfig {
         WfbFecConfig {
             data_shards: FEC_DATA_SHARDS,
-            parity_shards: 4,
+            parity_shards: FEC_PARITY_SHARDS,
             shard_size: 1400,
             block_timeout_ms: 50,
         }
@@ -400,14 +402,11 @@ mod tests {
         }
         let shards = block.expect("should have block");
 
-        // Lose half the frames (e.g. shards at positions 0,2,4,6 — 4 data + 2 parity = 6 lost)
-        // We deliver 6 out of 12, but need >= 8. So deliver 8 out of 12.
-        // Deliver: data 1,3,5,7 and parity 8,9,10,11 = 8 shards total
-        let deliver_mask: [bool; FEC_TOTAL_SHARDS] = [
-            false, true, false, true, false, true, false, true, true, true, true, true,
-        ];
+        // RS(5,4) tolerates 1 erasure — skip 1 data shard, deliver 3 data + parity
+        let mut deliver_mask = [true; FEC_TOTAL_SHARDS];
+        deliver_mask[3] = false;
 
-        let mut got_end = false;
+        let mut recovered = false;
         for (pos, shard_data) in shards.iter().enumerate() {
             if !deliver_mask[pos] {
                 continue;
@@ -421,10 +420,10 @@ mod tests {
             let is_end = pos == FEC_TOTAL_SHARDS - 1;
             if is_end {
                 meta.flags |= crate::proto::WFB_FLAG_FEC_BLOCK_END;
-                got_end = true;
             }
             let decoded = decoder.feed_shard(shard_data, &meta);
             if is_end {
+                recovered = true;
                 assert_eq!(decoded.len(), FEC_DATA_SHARDS);
                 for (i, (dp, _)) in decoded.iter().enumerate() {
                     assert_eq!(
@@ -436,7 +435,10 @@ mod tests {
                 }
             }
         }
-        assert!(got_end, "should have received block-end marker");
+        assert!(
+            recovered,
+            "should have recovered after receiving block-end marker"
+        );
     }
 
     #[test]

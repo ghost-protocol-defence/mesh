@@ -3,7 +3,7 @@ pub const BEACON_MAGIC: u8 = 0xBE;
 pub const ACK_MAGIC: u8 = 0xAC;
 pub const BROADCAST_NODE_ID: u8 = 255;
 #[allow(dead_code)]
-const MESH_HEADER_SIZE: usize = 7;
+const MESH_HEADER_SIZE: usize = 8;
 pub const MESH_FRAME_SIZE: usize = MESH_HEADER_SIZE + MESH_PAYLOAD_SIZE;
 
 #[derive(Clone, Copy)]
@@ -13,6 +13,7 @@ pub struct MeshPacket {
     pub dst_node_id: u8,
     pub sequence_num: u32,
     pub ttl: u8,
+    pub via_node_id: u8,
     pub payload: [u8; MESH_PAYLOAD_SIZE],
 }
 
@@ -42,12 +43,13 @@ pub fn deserialize_mesh_packet(bytes: &[u8]) -> Option<MeshPacket> {
         return None;
     }
     let mut payload = [0u8; MESH_PAYLOAD_SIZE];
-    payload.copy_from_slice(&bytes[7..]);
+    payload.copy_from_slice(&bytes[8..]);
     Some(MeshPacket {
         src_node_id: bytes[0],
         dst_node_id: bytes[1],
         sequence_num: u32::from_le_bytes(bytes[2..6].try_into().ok()?),
         ttl: bytes[6],
+        via_node_id: bytes[7],
         payload,
     })
 }

@@ -10,11 +10,10 @@ pub const WFB_FRAME_TYPE_RTS: u8 = 0xb4;
 const WFB_PLAINTEXT_HDR_LEN: usize = 1 + 4 + 2 + 1;
 
 // ---------------------------------------------------------------------------
-// FEC constants — Reed-Solomon (8+4) = 12 shards per block
-// ---------------------------------------------------------------------------
-pub const FEC_DATA_SHARDS: usize = 8;
-pub const FEC_PARITY_SHARDS: usize = 4;
-pub const FEC_TOTAL_SHARDS: usize = FEC_DATA_SHARDS + FEC_PARITY_SHARDS; // 12
+// FEC constants — Reed-Solomon (4+1) = 5 shards per block
+pub const FEC_DATA_SHARDS: usize = 4;
+pub const FEC_PARITY_SHARDS: usize = 1;
+pub const FEC_TOTAL_SHARDS: usize = FEC_DATA_SHARDS + FEC_PARITY_SHARDS;
 
 // ---------------------------------------------------------------------------
 // Flags byte bit assignments (wire protocol)

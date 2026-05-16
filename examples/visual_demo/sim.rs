@@ -154,6 +154,7 @@ impl SimContext {
                     dst_node_id: dst,
                     sequence_num: ack_seq,
                     ttl: 10,
+                    via_node_id: node.node_id,
                     payload,
                 };
                 retry.set_seq(ack_seq);

@@ -21,7 +21,7 @@ Safe Rust reimplementation of the wifibroadcast plaintext framing protocol — t
 **Added during hackathon:**
 - **FEC (Reed-Solomon 8+4)** — `WfbFecEncoder`/`WfbFecDecoder` using `reed_solomon_erasure` galois-8: encodes K payloads into K+P shards, recovers from any K-of-(K+P) shards, configurable block timeout with best-effort flush of partial blocks
 - **ChaCha20-Poly1305 AEAD encryption** — `WfbCipher` wrapping `chacha20poly1305` v0.10: nonce derived from `stream_id || seq || 0x00000000`, encrypt-before-FEC on TX, decrypt-after-FEC-reconstruction on RX. `WFB_FLAG_ENCRYPTED` propagated through RS decoding metadata. `compute_max_payload()` deducts 16-byte AEAD tag. Decryption failures silently drop frames (no panics). 4 unit tests (roundtrip, wrong-key, wrong-seq, stream-id nonce uniqueness)
-- **Channel quality monitoring** — `ChannelManager` with periodic noise scanning, configurable bad-noise threshold, channel-hopping on degradation, heartbeat exchange for liveliness detection
+
 
 ## Layer 2: Mesh Network Layer
 

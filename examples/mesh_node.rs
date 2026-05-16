@@ -7,7 +7,7 @@ use clap::Parser;
 use wfb_rs::{
     mesh::{
         AckManager, BeaconService, MeshPacket, PathRouter, Router, RoutingAction, RoutingService,
-        BROADCAST_NODE_ID,
+        ACK_MAGIC, BEACON_MAGIC, BROADCAST_NODE_ID,
     },
     WfbRx, WfbRxConfig, WfbTx, WfbTxConfig, WFB_FRAME_TYPE_DATA,
 };
@@ -33,6 +33,12 @@ struct Args {
 
     #[arg(long = "print-rssi")]
     print_rssi: bool,
+
+    #[arg(long = "flood")]
+    flood: bool,
+
+    #[arg(long = "ignore", value_parser = clap::value_parser!(u8))]
+    ignore: Vec<u8>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -82,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut wfb_seq: u32 = 1;
     let mut mesh_seq: u32 = 1;
     let mut last_status = Instant::now();
-    let status_interval = Duration::from_secs(5);
+    let status_interval = Duration::from_secs(15);
 
     eprintln!("[{node_name}] mesh node started, node_id={}", args.node_id);
 
@@ -94,9 +100,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let dst = pkt.get_dst();
                     let pkt_seq = pkt.get_seq();
 
+                    if args.ignore.contains(&src) && pkt.via_node_id == src {
+                        continue;
+                    }
                     beacon_svc.handle_inbound(&pkt, meta.rssi[0]);
                     path_router.learn_from_packet(src);
-
                     if let Some(ogm_fwd) = routing_svc.handle_ogm(&pkt, meta.rssi[0]) {
                         let mut fwd = ogm_fwd;
                         fwd.set_seq(mesh_seq);
@@ -104,37 +112,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let bytes = router.serialize(&fwd);
                         tx.send(&bytes, wfb_seq)?;
                         wfb_seq = wfb_seq.wrapping_add(1);
-                        if args.print_rssi {
-                            eprintln!(
-                                "[{node_name}] OGM fwd originator={} rssi={}",
-                                fwd.payload[1], meta.rssi[0]
-                            );
-                        }
                     }
 
                     if let Some(_) = ack_mgr.handle_ack(&pkt) {
                         continue;
                     }
 
+                    let is_protocol_frame =
+                        pkt.payload[0] == BEACON_MAGIC || pkt.payload[0] == ACK_MAGIC;
+
                     match router.process(&mut pkt, args.node_id) {
                         RoutingAction::Accept => {
-                            let payload_text = String::from_utf8_lossy(&pkt.payload)
-                                .trim_end_matches('\0')
-                                .to_string();
-                            let display_text = if payload_text.is_empty() {
-                                "(empty)".to_string()
-                            } else {
-                                payload_text
-                            };
-                            if args.print_rssi {
-                                println!(
-                                    "[{node_name}] RX from={src} seq={pkt_seq} rssi={} payload=\"{display_text}\"",
-                                    meta.rssi[0]
-                                );
-                            } else {
-                                println!(
-                                    "[{node_name}] RX from={src} seq={pkt_seq} payload=\"{display_text}\""
-                                );
+                            if !is_protocol_frame {
+                                let payload_text = String::from_utf8_lossy(&pkt.payload)
+                                    .trim_end_matches('\0')
+                                    .to_string();
+                                let display_text = if payload_text.is_empty() {
+                                    "(empty)".to_string()
+                                } else {
+                                    payload_text
+                                };
+                                let via = pkt.via_node_id;
+                                let via_str = if via != src {
+                                    format!(" via={via}")
+                                } else {
+                                    String::new()
+                                };
+                                if args.print_rssi {
+                                    println!(
+                                        "[{node_name}] RX from={src}{via_str} seq={pkt_seq} rssi={} payload=\"{display_text}\"",
+                                        meta.rssi[0]
+                                    );
+                                } else {
+                                    println!(
+                                        "[{node_name}] RX from={src}{via_str} seq={pkt_seq} payload=\"{display_text}\""
+                                    );
+                                }
                             }
 
                             if dst == args.node_id {
@@ -147,33 +160,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         RoutingAction::Forward => {
-                            let has_route = routing_svc
-                                .table()
-                                .read()
-                                .map(|t| t.lookup(dst).is_some())
-                                .unwrap_or(false);
-                            match path_router.route(pkt.get_dst(), args.node_id, pkt.get_ttl()) {
-                                RoutingAction::Forward => {
-                                    let bytes = router.serialize(&pkt);
-                                    tx.send(&bytes, wfb_seq)?;
-                                    wfb_seq = wfb_seq.wrapping_add(1);
-                                    if args.print_rssi {
-                                        let route_hint =
-                                            if has_route { " routed" } else { " flood" };
-                                        eprintln!(
-                                            "[{node_name}] FWD from={src} dst={dst} seq={pkt_seq} ttl={} rssi={}{}",
-                                            pkt.get_ttl(),
-                                            meta.rssi[0],
-                                            route_hint,
-                                        );
-                                    }
-                                }
-                                _ => {
-                                    if args.print_rssi {
-                                        eprintln!(
-                                            "[{node_name}] DROP from={src} dst={dst} seq={pkt_seq} reason=path"
-                                        );
-                                    }
+                            let should_fwd = args.flood
+                                || matches!(
+                                    path_router.route(pkt.get_dst(), args.node_id, pkt.get_ttl()),
+                                    RoutingAction::Forward
+                                );
+                            if should_fwd {
+                                let bytes = router.serialize(&pkt);
+                                tx.send(&bytes, wfb_seq)?;
+                                wfb_seq = wfb_seq.wrapping_add(1);
+                                if args.print_rssi {
+                                    let hint = if args.flood { " flood" } else { " routed" };
+                                    eprintln!(
+                                        "[{node_name}] FWD from={src} dst={dst} via={} seq={pkt_seq} ttl={}{}",
+                                        pkt.via_node_id, pkt.get_ttl(), hint,
+                                    );
                                 }
                             }
                         }
@@ -200,6 +201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dst_node_id: dst,
                 sequence_num: ack_seq,
                 ttl: 10,
+                via_node_id: args.node_id,
                 payload,
             };
             retry.set_seq(ack_seq);
@@ -243,6 +245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dst_node_id: dst,
                 sequence_num: mesh_seq,
                 ttl: 10,
+                via_node_id: args.node_id,
                 payload,
             };
             mesh_seq = mesh_seq.wrapping_add(1);
