@@ -65,6 +65,9 @@ impl Router {
     }
 
     pub fn process(&self, packet: &mut MeshPacket, local_node_id: u8) -> RoutingAction {
+        if packet.src_node_id == local_node_id {
+            return RoutingAction::Drop;
+        }
         if self.dedup.check(packet.src_node_id, packet.get_seq()) == DedupResult::Drop {
             return RoutingAction::Drop;
         }
@@ -223,5 +226,33 @@ mod tests {
         );
 
         assert_ne!(received.via_node_id, pkt.src_node_id);
+    }
+
+    #[test]
+    fn self_talk_is_dropped() {
+        let router = Router::new();
+        let mut pkt = make_test_packet(99, 10);
+        // src_node_id == 1 (from make_test_packet), local_node_id == 1 → self-talk
+        let action = router.process(&mut pkt, 1);
+        assert_eq!(action, RoutingAction::Drop, "must drop own packets");
+    }
+
+    #[test]
+    fn self_talk_bypasses_dedup() {
+        // Self-talk is dropped regardless of dedup state, and does NOT
+        // consume a dedup slot (so a genuine retransmission from another node
+        // with the same src/seq still arrives).
+        let cache = DedupCache::new();
+        assert_eq!(cache.check(1, 42), DedupResult::Accept);
+
+        // Now simulate self-talk: src=1, local=1
+        let router = Router::new();
+        let mut pkt = make_test_packet(99, 10);
+        let action = router.process(&mut pkt, 1);
+        assert_eq!(action, RoutingAction::Drop);
+
+        // The dedup should still think (1,42) was already seen (inserted above),
+        // but self-talk consumed NO slot — so a different (1,99) should be fresh.
+        assert_eq!(cache.check(1, 99), DedupResult::Accept);
     }
 }

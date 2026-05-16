@@ -118,7 +118,6 @@ struct FecBlock {
     count: usize,
     started_at: Instant,
     seen_block_end: bool,
-    encrypted: bool,
 }
 
 impl FecBlock {
@@ -129,15 +128,11 @@ impl FecBlock {
             count: 0,
             started_at: Instant::now(),
             seen_block_end: false,
-            encrypted: false,
         }
     }
 
     fn insert(&mut self, pos: usize, shard: Shard) {
         if pos < FEC_TOTAL_SHARDS && self.shards[pos].is_none() {
-            if (shard.meta.flags & crate::proto::WFB_FLAG_ENCRYPTED) != 0 {
-                self.encrypted = true;
-            }
             self.shards[pos] = Some(shard);
             self.count += 1;
         }
@@ -288,7 +283,7 @@ impl WfbFecDecoder {
             let actual_len = actual_len.min(shard_data.len().saturating_sub(2));
             let payload = shard_data[2..2 + actual_len].to_vec();
             let seq = block.block_seq + i as u32;
-            let mut meta = match block.shards[i].as_ref() {
+            let meta = match block.shards[i].as_ref() {
                 Some(s) => s.meta,
                 None => {
                     let mut m = WfbRxMeta::default();
@@ -296,9 +291,6 @@ impl WfbFecDecoder {
                     m
                 }
             };
-            if block.encrypted {
-                meta.flags |= crate::proto::WFB_FLAG_ENCRYPTED;
-            }
             out.push((payload, meta));
         }
 
@@ -325,6 +317,7 @@ fn log_internal_error(msg: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cipher::WfbCipher;
 
     fn make_config() -> WfbFecConfig {
         WfbFecConfig {
@@ -463,5 +456,83 @@ mod tests {
         // We only had 1 shard — can't RS decode, so delivers best-effort
         // (the payload from that 1 shard)
         assert!(!expired.is_empty(), "should have flushed expired block");
+    }
+
+    #[test]
+    fn fec_with_encryption_recovers_from_lost_packet() {
+        let key = [0xabu8; 32];
+        let cipher = WfbCipher::new(&key);
+        let stream_id = 1u32;
+
+        let config = make_config();
+        let mut encoder = WfbFecEncoder::new(config).unwrap();
+        let mut decoder = WfbFecDecoder::new(config).unwrap();
+
+        let payloads: Vec<Vec<u8>> = (0..FEC_DATA_SHARDS)
+            .map(|i| vec![(i + 1) as u8; 50 + i * 5])
+            .collect();
+
+        // Encode K payloads
+        let mut block = None;
+        for (i, pl) in payloads.iter().enumerate() {
+            if let Some(shards) = encoder.feed(pl.clone(), i as u32) {
+                block = Some(shards);
+            }
+        }
+        let shards = block.expect("should have block after K feeds");
+
+        // Encrypt each shard individually using its position as seq (simulates TX path)
+        let encrypted_shards: Vec<Vec<u8>> = shards
+            .iter()
+            .enumerate()
+            .map(|(pos, shard)| {
+                let seq = pos as u32;
+                cipher.encrypt(shard, stream_id, seq).unwrap()
+            })
+            .collect();
+
+        // Drop 1 data shard — RS(4+1) tolerates 1 erasure
+        let mut deliver_mask = [true; FEC_TOTAL_SHARDS];
+        deliver_mask[2] = false;
+
+        let mut recovered = false;
+        for (pos, enc_shard) in encrypted_shards.iter().enumerate() {
+            if !deliver_mask[pos] {
+                continue;
+            }
+
+            // Decrypt using the same seq (simulates RX path)
+            let seq = pos as u32;
+            let shard_data = cipher.decrypt(enc_shard, stream_id, seq).unwrap();
+
+            let mut meta = WfbRxMeta::default();
+            meta.seq = seq;
+            meta.flags = crate::proto::WFB_FLAG_FEC;
+            if pos >= FEC_DATA_SHARDS {
+                meta.flags |= crate::proto::WFB_FLAG_FEC_PARITY;
+            }
+            let is_end = pos == FEC_TOTAL_SHARDS - 1;
+            if is_end {
+                meta.flags |= crate::proto::WFB_FLAG_FEC_BLOCK_END;
+            }
+
+            let decoded = decoder.feed_shard(&shard_data, &meta);
+            if is_end {
+                recovered = true;
+                assert_eq!(decoded.len(), FEC_DATA_SHARDS);
+                for (i, (dp, _)) in decoded.iter().enumerate() {
+                    assert_eq!(
+                        dp.as_slice(),
+                        payloads[i].as_slice(),
+                        "payload {} mismatch after FEC+encryption loss recovery",
+                        i
+                    );
+                }
+            }
+        }
+        assert!(
+            recovered,
+            "should have recovered all payloads after block-end"
+        );
     }
 }

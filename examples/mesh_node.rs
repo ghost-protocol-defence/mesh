@@ -101,7 +101,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let pkt_seq = pkt.get_seq();
 
                     if args.ignore.contains(&src) && pkt.via_node_id == src {
-                        continue;
+                        if pkt.payload[0] != ACK_MAGIC {
+                            continue;
+                        }
                     }
                     beacon_svc.handle_inbound(&pkt, meta.rssi[0]);
                     path_router.learn_from_packet(src);
@@ -217,9 +219,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
             let mut payload = [0u8; 512];
-            let text_bytes = line.as_bytes();
-            let copy_len = text_bytes.len().min(511);
-            payload[..copy_len].copy_from_slice(&text_bytes[..copy_len]);
 
             let dst: u8 = if let Some(rest) = line.strip_prefix('/') {
                 if let Some((dst_str, msg)) = rest.split_once(' ') {
@@ -237,6 +236,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
             } else {
+                let text_bytes = line.as_bytes();
+                let copy_len = text_bytes.len().min(511);
+                payload[..copy_len].copy_from_slice(&text_bytes[..copy_len]);
                 BROADCAST_NODE_ID
             };
 
