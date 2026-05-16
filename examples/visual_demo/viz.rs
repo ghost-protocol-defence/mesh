@@ -264,12 +264,19 @@ fn draw_status_bar(ctx: &SimContext) {
     }
 }
 
-fn draw_help_overlay() {
-    draw_rectangle(0.0, 685.0, 1300.0, 20.0, Color::from_rgba(10, 10, 20, 220));
+fn draw_help_overlay(ctx: &SimContext) {
+    draw_rectangle(0.0, 683.0, 1300.0, 34.0, Color::from_rgba(10, 10, 20, 220));
+    let dim = Color::from_rgba(100, 100, 120, 255);
     draw_text(
-        "[P] pause  [A] auto  [G] gamepad  [1-3] toggle jam zone  [R] reset  [SPOOF] toggle attacker",
-        10.0, 700.0, 13.0, Color::from_rgba(100, 100, 120, 255),
+        "[P] pause  [Tab] auto  [G] gamepad  [1-3] jam zones  [R] reset  [T] toggle attacker",
+        10.0, 697.0, 13.0, dim,
     );
+    if ctx.mode == crate::sim::DemoMode::Gamepad {
+        draw_text(
+            "Gamepad: WASD=Drone1  Arrows=Drone2  (L-stick on connected gamepads)",
+            10.0, 713.0, 12.0, YELLOW,
+        );
+    }
 }
 
 pub fn render(ctx: &SimContext) {
@@ -287,5 +294,5 @@ pub fn render(ctx: &SimContext) {
     let events: Vec<Event> = ctx.events.recent().cloned().collect();
     draw_event_panel(&events);
     draw_status_bar(ctx);
-    draw_help_overlay();
+    draw_help_overlay(ctx);
 }

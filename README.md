@@ -117,6 +117,72 @@ Useful knobs:
 - `--tx-interval-us` (default `0`, as fast as possible)
 - `--report-ms` (default `1000`)
 
+### `visual_demo` — mesh simulation with spoof detection
+
+Interactive 2-D simulation of a WFB mesh: 1 hub, 2 drones, and a spoofing attacker node. No hardware required.
+
+```bash
+make sim
+# or
+cargo run --example visual_demo
+```
+
+**What is shown**
+
+- Nodes rendered on a 1000×600 grid; RF links colored by RSSI (green = strong, red = weak/absent)
+- Active jamming zones drawn as red circles with attenuation label
+- Attacker node (purple) tries to spoof drone IDs every 25 ticks; detected spoofs appear in the event log
+- Right panel: live event log (LINK / FWD / RX / SPOOF)
+- Bottom bar: current mode, tick counter, active jam-zone count, per-node position and RSSI-to-hub
+
+**Controls**
+
+| Key | Action |
+|-----|--------|
+| `P` | Toggle pause / auto |
+| `A` | Switch to auto mode (nodes move autonomously) |
+| `G` | Switch to gamepad mode (manual steering) |
+| `R` | Reset simulation |
+| `1` / `2` / `3` | Toggle jamming zone on/off |
+| `F1` | Toggle attacker active / inactive |
+
+In gamepad mode: `WASD` steers Drone 1, arrow keys steer Drone 2. Gamepad left-sticks also work (player 0 → Drone 1, player 1 → Drone 2).
+
+---
+
+### `coverage_demo` — autonomous area coverage mesh
+
+Simulation focused on coverage mapping: 2 manually-steerable nodes and 8 autonomous coverage nodes that sweep assigned zones in a lawnmower pattern. No hardware required.
+
+```bash
+make sim-c
+# or
+cargo run --example coverage_demo
+```
+
+**What is shown**
+
+- 1000×800 grid with a green heatmap of cells that have been visited by coverage nodes
+- Zone boundaries shown as faint rectangles
+- Coverage nodes (green, labeled COV) execute zone sweeps automatically
+- Controllable nodes (cyan, labeled CTRL) follow random waypoints unless overridden by input
+- Right panel: coverage percentage, tick, node table with role / position / neighbor-link count
+- Bottom bar: coverage %, tick, pause indicator, controls hint
+
+**Controls**
+
+| Key | Action |
+|-----|--------|
+| `P` | Toggle pause |
+| `R` | Reset simulation |
+| `1` / `2` / `3` | Toggle jamming zone on/off |
+| `WASD` | Steer CTRL node 0 |
+| Arrow keys | Steer CTRL node 1 |
+
+Gamepad left-sticks also work: player 0 → CTRL node 0, player 1 → CTRL node 1.
+
+---
+
 ## Sniffing wfb_rs traffic with tcpdump
 
 wfb_rs-injected frames carry a fixed addr2/addr3 of `57:42:<stream_id big-endian>`. For `--stream-id 1` that's `57:42:00:00:00:01`:
