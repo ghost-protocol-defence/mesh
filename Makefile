@@ -3,7 +3,13 @@ CFLAGS ?= -O2 -Wall -Wextra -Iinclude
 TARGET_DIR ?= $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target)
 RELEASE_DIR := $(TARGET_DIR)/release
 
-.PHONY: build-release gen-header c-smoke-shared c-smoke-static c-smoke
+.PHONY: build-release gen-header c-smoke-shared c-smoke-static c-smoke sim sim-coverage
+
+sim:
+	cargo run --example visual_demo
+
+sim-c:
+	cargo run --example coverage_demo
 
 build-release:
 	cargo build --release

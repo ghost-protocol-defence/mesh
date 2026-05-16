@@ -29,11 +29,9 @@ async fn main() {
     let mut tick_timer = 0.0;
     let tick_interval = 0.1;
     let mut last_pause_key = false;
-    let mut last_auto_key = false;
     let mut last_gamepad_key = false;
     let mut last_reset_key = false;
     let mut last_jam_key = [false; 3];
-    let mut last_attacker_toggle = false;
     let mut attacker_enabled = true;
 
     loop {
@@ -49,10 +47,9 @@ async fn main() {
         }
         last_pause_key = is_key_down(KeyCode::P);
 
-        if is_key_pressed(KeyCode::A) && !last_auto_key {
+        if is_key_pressed(KeyCode::Tab) {
             ctx.mode = DemoMode::Auto;
         }
-        last_auto_key = is_key_down(KeyCode::A);
 
         if is_key_pressed(KeyCode::G) && !last_gamepad_key {
             ctx.mode = DemoMode::Gamepad;
@@ -81,10 +78,10 @@ async fn main() {
         }
 
         // --- Attacker toggle ---
-        if is_key_pressed(KeyCode::F1) && !last_attacker_toggle {
+        if is_key_pressed(KeyCode::T) {
             attacker_enabled = !attacker_enabled;
+            ctx.attacker_active = attacker_enabled;
         }
-        last_attacker_toggle = is_key_down(KeyCode::F1);
 
         // --- Gamepad / keyboard input (Gamepad mode) ---
         if ctx.mode == DemoMode::Gamepad {
