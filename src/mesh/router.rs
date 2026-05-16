@@ -65,7 +65,7 @@ impl Router {
     }
 
     pub fn process(&self, packet: &mut MeshPacket, local_node_id: u8) -> RoutingAction {
-        if self.dedup.check(packet.src_node_id, packet.sequence_num) == DedupResult::Drop {
+        if self.dedup.check(packet.src_node_id, packet.get_seq()) == DedupResult::Drop {
             return RoutingAction::Drop;
         }
 
@@ -85,7 +85,7 @@ impl Router {
         let mut buf = [0u8; MESH_FRAME_SIZE];
         buf[0] = packet.src_node_id;
         buf[1] = packet.dst_node_id;
-        buf[2..6].copy_from_slice(&packet.sequence_num.to_le_bytes());
+        buf[2..6].copy_from_slice(&packet.get_seq().to_le_bytes());
         buf[6] = packet.ttl;
         buf[7..].copy_from_slice(&packet.payload);
         buf
