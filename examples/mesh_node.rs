@@ -49,12 +49,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.name
     };
 
+    // DEMO: well-known key for ChaCha20-Poly1305 encryption.
+    // All nodes in the demo share this same key. Replace with a
+    // secure out-of-band exchanged key for production use.
+    let demo_key = Some([0xabu8; 32]);
+
     let tx_cfg = WfbTxConfig {
         iface: args.iface.clone(),
         stream_id: args.stream_id,
         frame_type: WFB_FRAME_TYPE_DATA,
         mcs_index: 7,
         bandwidth: 20,
+        key: demo_key,
     };
     let rx_cfg = WfbRxConfig {
         iface: args.iface,
@@ -62,6 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rcv_buf_size: None,
         ignore_self_injected: true,
         ring_size: 256,
+        key: demo_key,
     };
 
     let mut tx = WfbTx::open(&tx_cfg)?;

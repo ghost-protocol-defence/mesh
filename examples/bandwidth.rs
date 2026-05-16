@@ -83,6 +83,7 @@ fn run_tx(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         frame_type: args.frame_mode.frame_type(),
         mcs_index: 7,
         bandwidth: 20,
+        key: None,
     };
     let mut tx = WfbTx::open(&cfg)?;
 
@@ -129,6 +130,7 @@ fn run_rx(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         rcv_buf_size: None,
         ignore_self_injected: true,
         ring_size: 256,
+        key: None,
     };
     let mut rx = WfbRx::open(&cfg)?;
 

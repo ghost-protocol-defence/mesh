@@ -200,6 +200,10 @@ impl WfbTx {
 
         tx.build_radiotap_ht(mcs_index, bandwidth)?;
 
+        if let Some(ref key) = cfg.key {
+            tx.enable_encryption(key);
+        }
+
         Ok(tx)
     }
 

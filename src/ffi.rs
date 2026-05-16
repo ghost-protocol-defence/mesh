@@ -139,6 +139,7 @@ pub extern "C" fn wfb_tx_open(
             frame_type: cfg.frame_type,
             mcs_index: cfg.mcs_index,
             bandwidth: cfg.bandwidth,
+            key: None,
         };
 
         match WfbTx::open(&rust_cfg) {
@@ -216,6 +217,7 @@ pub extern "C" fn wfb_rx_open(
             rcv_buf_size: None,
             ignore_self_injected: cfg.ignore_self_injected != 0,
             ring_size: cfg.ring_size as usize,
+            key: None,
         };
         match WfbRx::open(&rust_cfg) {
             Ok(rx) => {
