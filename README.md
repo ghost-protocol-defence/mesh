@@ -117,6 +117,23 @@ Useful knobs:
 - `--tx-interval-us` (default `0`, as fast as possible)
 - `--report-ms` (default `1000`)
 
+### `path_demo` — 6-node OGM route visualization (simulated)
+
+Requires a display (macroquad GUI). No radio needed — runs a fixed-topology simulation with 6 nodes
+(Beta, Alpha, Hop1, Hop2, AltRelay, Base) linked by a signal-quality matrix. Foil simulation (keys 1-6)
+adds 30 dB penalty to a node's links to trigger automatic OGM-based re-routing.
+
+```bash
+cargo run --release --example path_demo
+```
+
+Controls:
+
+- Keys `1`–`6` — toggle foil on each node
+- `R` — reset simulation
+
+Shows real-time route discovery, RSSI-colored link quality, and animated packet bursts.
+
 ## Sniffing wfb_rs traffic with tcpdump
 
 wfb_rs-injected frames carry a fixed addr2/addr3 of `57:42:<stream_id big-endian>`. For `--stream-id 1` that's `57:42:00:00:00:01`:
