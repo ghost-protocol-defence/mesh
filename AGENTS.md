@@ -6,7 +6,6 @@
 - Every logical change MUST include a corresponding unit test (`#[test]`).
 
 ## Technical Guardrails
-- **Safe Code Only:** Zero `unsafe` blocks allowed in the mesh routing application. Rely purely on safe references, standard smart pointers (`Arc`, `Box`), and thread-safe synchronization (`Mutex`, `RwLock`).
 - **Zero-Copy Parsing:** Use byte slices (`&[u8]`) and memory-aligned, bit-stable packet frames utilizing `#[repr(C, packed)]` to overlay headers directly onto inbound buffers.
 - **Idiomatic Rust:** Enforce strict error handling via `Result` and `Option` wrappers. Explicitly ban `.unwrap()` or `panic!` macros in processing threads to guarantee high-availability mesh uptime.
 

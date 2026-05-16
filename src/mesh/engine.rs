@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::mesh::protocol::{MeshPacket, BEACON_MAGIC, ACK_MAGIC, BROADCAST_NODE_ID, MESH_PAYLOAD_SIZE};
+use crate::mesh::protocol::{
+    MeshPacket, ACK_MAGIC, BEACON_MAGIC, BROADCAST_NODE_ID, MESH_PAYLOAD_SIZE,
+};
 
 pub const BEACON_INTERVAL_TICKS: u64 = 10;
 pub const NEIGHBOR_STALE_TICKS: u64 = 50;
@@ -61,7 +63,9 @@ impl NodeActor {
     pub fn neighbor_count(&self, current_tick: u64) -> usize {
         self.neighbors
             .iter()
-            .filter(|&(_, &stored_tick)| current_tick.saturating_sub(stored_tick) < NEIGHBOR_STALE_TICKS)
+            .filter(|&(_, &stored_tick)| {
+                current_tick.saturating_sub(stored_tick) < NEIGHBOR_STALE_TICKS
+            })
             .count()
     }
 
@@ -79,6 +83,7 @@ impl NodeActor {
             dst_node_id: dst,
             sequence_num: seq,
             ttl: 10,
+            via_node_id: self.id,
             payload,
         }
     }
@@ -97,7 +102,12 @@ impl NodeActor {
         true
     }
 
-    pub fn step(&mut self, tick: u64, inbox: &[(MeshPacket, i8)], policy: ForwardPolicy) -> StepOutput {
+    pub fn step(
+        &mut self,
+        tick: u64,
+        inbox: &[(MeshPacket, i8)],
+        policy: ForwardPolicy,
+    ) -> StepOutput {
         let mut out = StepOutput {
             transmit: Vec::new(),
             delivered: Vec::new(),
@@ -116,6 +126,7 @@ impl NodeActor {
                 dst_node_id: BROADCAST_NODE_ID,
                 sequence_num: 0,
                 ttl: 1,
+                via_node_id: self.id,
                 payload,
             };
             out.transmit.push(beacon);
@@ -188,7 +199,9 @@ impl NodeActor {
 // Channel helpers
 
 fn lcg_next(state: &mut u64) -> f32 {
-    *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
     (*state >> 32) as f32 / (u32::MAX as f32)
 }
 
@@ -267,6 +280,7 @@ mod tests {
             dst_node_id: dst,
             sequence_num: seq,
             ttl: 10,
+            via_node_id: src,
             payload,
         }
     }
@@ -279,6 +293,7 @@ mod tests {
             dst_node_id: BROADCAST_NODE_ID,
             sequence_num: seq,
             ttl: 1,
+            via_node_id: src,
             payload,
         }
     }
@@ -300,7 +315,11 @@ mod tests {
         let result = actor.step(100, &[(pkt, -60)], ForwardPolicy::AlwaysForward);
         assert_eq!(result.forwarded, 1, "expected 1 forwarded packet");
         assert_eq!(result.delivered.len(), 0, "expected 0 delivered packets");
-        assert_eq!(result.transmit.last().unwrap().ttl, 9, "ttl should be decremented to 9");
+        assert_eq!(
+            result.transmit.last().unwrap().ttl,
+            9,
+            "ttl should be decremented to 9"
+        );
     }
 
     #[test]
@@ -323,7 +342,10 @@ mod tests {
         // Step at tick=10: data packet from node 0 should now be forwarded
         let pkt = make_data(0, 1, 1);
         let result = actor.step(10, &[(pkt, -60)], ForwardPolicy::OnlyIfHeardSource);
-        assert_eq!(result.forwarded, 1, "expected 1 forwarded packet after hearing source beacon");
+        assert_eq!(
+            result.forwarded, 1,
+            "expected 1 forwarded packet after hearing source beacon"
+        );
     }
 
     #[test]
@@ -371,16 +393,34 @@ mod tests {
         let mut actor = NodeActor::new(3);
 
         let r1 = actor.step(2, &[], ForwardPolicy::AlwaysForward);
-        let beacon_count_1 = r1.transmit.iter().filter(|p| p.payload[0] == BEACON_MAGIC).count();
-        assert_eq!(beacon_count_1, 0, "no beacon should fire at tick=2 (due at tick=3)");
+        let beacon_count_1 = r1
+            .transmit
+            .iter()
+            .filter(|p| p.payload[0] == BEACON_MAGIC)
+            .count();
+        assert_eq!(
+            beacon_count_1, 0,
+            "no beacon should fire at tick=2 (due at tick=3)"
+        );
 
         let r2 = actor.step(3, &[], ForwardPolicy::AlwaysForward);
-        let beacon_count_2 = r2.transmit.iter().filter(|p| p.payload[0] == BEACON_MAGIC).count();
+        let beacon_count_2 = r2
+            .transmit
+            .iter()
+            .filter(|p| p.payload[0] == BEACON_MAGIC)
+            .count();
         assert_eq!(beacon_count_2, 1, "beacon should fire at tick=3");
 
         let r3 = actor.step(4, &[], ForwardPolicy::AlwaysForward);
-        let beacon_count_3 = r3.transmit.iter().filter(|p| p.payload[0] == BEACON_MAGIC).count();
-        assert_eq!(beacon_count_3, 0, "no beacon at tick=4 (next due at tick=13)");
+        let beacon_count_3 = r3
+            .transmit
+            .iter()
+            .filter(|p| p.payload[0] == BEACON_MAGIC)
+            .count();
+        assert_eq!(
+            beacon_count_3, 0,
+            "no beacon at tick=4 (next due at tick=13)"
+        );
     }
 
     #[test]
@@ -390,8 +430,15 @@ mod tests {
         let transmissions = vec![(0usize, pkt)];
         let mut rng: u64 = 12345;
         let results = aloha_deliver(&transmissions, &positions, -42.0, -95, &mut rng);
-        assert_eq!(results.len(), 1, "single sender with no interferer should always deliver");
-        assert_eq!(results[0].0, 1, "packet should be delivered to receiver at index 1");
+        assert_eq!(
+            results.len(),
+            1,
+            "single sender with no interferer should always deliver"
+        );
+        assert_eq!(
+            results[0].0, 1,
+            "packet should be delivered to receiver at index 1"
+        );
     }
 
     #[test]
@@ -449,7 +496,11 @@ mod tests {
                 }
             }
         }
-        assert_eq!(all_beacons.len(), 6, "all 6 actors should emit beacons at tick=10");
+        assert_eq!(
+            all_beacons.len(),
+            6,
+            "all 6 actors should emit beacons at tick=10"
+        );
 
         let mut rng: u64 = 42;
         let deliveries = aloha_deliver(&all_beacons, &positions, -42.0, -95, &mut rng);
@@ -518,7 +569,13 @@ mod tests {
             }
 
             // Propagate packets through the wireless channel
-            let deliveries = aloha_deliver(&all_tx, &node_positions, base_rssi_1m, noise_floor, &mut rng);
+            let deliveries = aloha_deliver(
+                &all_tx,
+                &node_positions,
+                base_rssi_1m,
+                noise_floor,
+                &mut rng,
+            );
 
             // Build new inboxes for next tick
             let mut new_inboxes: Vec<Vec<(MeshPacket, i8)>> = vec![Vec::new(); 4];
