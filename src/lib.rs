@@ -1,4 +1,5 @@
 mod channel;
+pub mod cipher;
 mod fec;
 pub mod ffi;
 pub mod mesh;
@@ -7,6 +8,7 @@ mod rx;
 mod tx;
 
 pub use channel::ChannelManager;
+pub use cipher::WfbCipher;
 pub use fec::WfbFecEncoder;
 pub use proto::{
     compute_max_payload, WfbChannelConfig, WfbFecConfig, WfbFrameHeader, WfbRxConfig, WfbRxMeta,
