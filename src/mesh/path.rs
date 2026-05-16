@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::mesh::neighbor::NeighborTable;
@@ -23,12 +23,12 @@ impl PathEntry {
 }
 
 pub struct PathRouter {
-    neighbor_table: NeighborTable,
+    neighbor_table: Arc<NeighborTable>,
     paths: RwLock<HashMap<u8, PathEntry>>,
 }
 
 impl PathRouter {
-    pub fn new(neighbor_table: NeighborTable) -> Self {
+    pub fn new(neighbor_table: Arc<NeighborTable>) -> Self {
         Self {
             neighbor_table,
             paths: RwLock::new(HashMap::new()),
@@ -84,7 +84,7 @@ mod tests {
     use super::*;
 
     fn path_router_with_neighbors(neighbor_ids: &[u8]) -> PathRouter {
-        let table = NeighborTable::new();
+        let table = Arc::new(NeighborTable::new());
         for &id in neighbor_ids {
             table.upsert(id, -70);
         }
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn learn_from_packet_uses_direct_neighbor() {
-        let table = NeighborTable::new();
+        let table = Arc::new(NeighborTable::new());
         table.upsert(8, -65);
         let pr = PathRouter::new(table);
         pr.learn_from_packet(8);

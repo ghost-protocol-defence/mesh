@@ -4,9 +4,9 @@ pub const ACK_MAGIC: u8 = 0xAC;
 pub const BROADCAST_NODE_ID: u8 = 255;
 #[allow(dead_code)]
 const MESH_HEADER_SIZE: usize = 7;
-#[allow(dead_code)]
 pub const MESH_FRAME_SIZE: usize = MESH_HEADER_SIZE + MESH_PAYLOAD_SIZE;
 
+#[derive(Clone, Copy)]
 #[repr(C, packed)]
 pub struct MeshPacket {
     pub src_node_id: u8,
@@ -14,6 +14,42 @@ pub struct MeshPacket {
     pub sequence_num: u32,
     pub ttl: u8,
     pub payload: [u8; MESH_PAYLOAD_SIZE],
+}
+
+#[allow(dead_code)]
+impl MeshPacket {
+    pub fn get_src(&self) -> u8 {
+        self.src_node_id
+    }
+    pub fn get_dst(&self) -> u8 {
+        self.dst_node_id
+    }
+    pub fn get_ttl(&self) -> u8 {
+        self.ttl
+    }
+    pub fn get_seq(&self) -> u32 {
+        let ptr = std::ptr::addr_of!(self.sequence_num);
+        unsafe { ptr.read_unaligned() }
+    }
+    pub fn set_seq(&mut self, val: u32) {
+        let ptr = std::ptr::addr_of_mut!(self.sequence_num);
+        unsafe { ptr.write_unaligned(val) }
+    }
+}
+
+pub fn deserialize_mesh_packet(bytes: &[u8]) -> Option<MeshPacket> {
+    if bytes.len() < MESH_FRAME_SIZE {
+        return None;
+    }
+    let mut payload = [0u8; MESH_PAYLOAD_SIZE];
+    payload.copy_from_slice(&bytes[7..]);
+    Some(MeshPacket {
+        src_node_id: bytes[0],
+        dst_node_id: bytes[1],
+        sequence_num: u32::from_le_bytes(bytes[2..6].try_into().ok()?),
+        ttl: bytes[6],
+        payload,
+    })
 }
 
 #[repr(C, packed)]

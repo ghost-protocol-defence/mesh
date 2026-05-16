@@ -89,6 +89,15 @@ impl BeaconService {
         }
     }
 
+    pub fn with_table(local_node_id: u8, table: Arc<NeighborTable>) -> Self {
+        Self {
+            local_node_id,
+            seq: 1,
+            table,
+            last_beacon: None,
+        }
+    }
+
     pub fn table(&self) -> &Arc<NeighborTable> {
         &self.table
     }
