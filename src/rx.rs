@@ -308,7 +308,7 @@ impl WfbRx {
 
         let fd = cap.as_raw_fd() as c_int;
 
-        Ok(Self {
+        let mut rx = Self {
             _iface: cfg.iface.clone(),
             ignore_self_injected: cfg.ignore_self_injected,
             stream_id: cfg.stream_id,
@@ -324,7 +324,13 @@ impl WfbRx {
             pcap: cap,
             fec_decoder: None,
             cipher: None,
-        })
+        };
+
+        if let Some(ref key) = cfg.key {
+            rx.enable_encryption(key);
+        }
+
+        Ok(rx)
     }
 
     /// Enable FEC decoding on this RX instance.

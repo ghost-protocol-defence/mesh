@@ -76,6 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         frame_type: args.mode.frame_type(),
         mcs_index: 1,
         bandwidth: 20,
+        key: None,
     };
 
     let rx_cfg = WfbRxConfig {
@@ -84,6 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rcv_buf_size: None,
         ignore_self_injected: true,
         ring_size: 16,
+        key: None,
     };
 
     let mut tx = WfbTx::open(&tx_cfg)?;

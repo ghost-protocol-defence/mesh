@@ -59,6 +59,9 @@ pub struct WfbTxConfig {
     pub frame_type: u8, // WFB_FRAME_TYPE_DATA or _RTS
     pub mcs_index: u8,
     pub bandwidth: u8, // 20 or 40
+    /// Pre-shared key for ChaCha20-Poly1305 encryption.
+    /// When set, encryption is automatically enabled during `open()`.
+    pub key: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +71,9 @@ pub struct WfbRxConfig {
     pub rcv_buf_size: Option<i32>,
     pub ignore_self_injected: bool,
     pub ring_size: usize,
+    /// Pre-shared key for ChaCha20-Poly1305 encryption.
+    /// When set, encryption is automatically enabled during `open()`.
+    pub key: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone, Copy)]
