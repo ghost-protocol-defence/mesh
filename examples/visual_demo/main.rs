@@ -14,8 +14,8 @@ use crate::viz::render;
 
 fn conf() -> Conf {
     Conf {
-        window_title: "WFB Mesh Demo".to_string(),
-        window_width: 1280,
+        window_title: "WFB-MESH | ChaCha20-Poly1305 | Anti-Spoof | Multi-Hop".to_string(),
+        window_width: 1290,
         window_height: 720,
         window_resizable: false,
         ..Default::default()
@@ -130,6 +130,12 @@ async fn main() {
             ctx.tick();
             tick_timer -= tick_interval;
         }
+
+        // --- Animate particles (frame-rate independent) ---
+        for p in &mut ctx.particles {
+            p.progress = (p.progress + dt * 1.5).min(1.0);
+        }
+        ctx.particles.retain(|p| p.progress < 1.0);
 
         // --- Render ---
         render(&ctx);

@@ -6,6 +6,7 @@ pub enum EventKind {
     PacketRelayed,
     PacketAccepted,
     SpoofDetected,
+    AuthFail,
 }
 
 #[derive(Debug, Clone)]

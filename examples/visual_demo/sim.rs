@@ -4,12 +4,27 @@ use macroquad::math::Vec2;
 
 use wfb_rs::mesh::{
     AckManager, BeaconService, MeshPacket, NeighborTable, PathRouter, Router, RoutingAction,
+    BEACON_MAGIC, BROADCAST_NODE_ID, MESH_PAYLOAD_SIZE,
 };
 
 use crate::events::{EventBus, EventKind};
 use crate::movement::AutoMover;
 use crate::rf::{JamZone, RFModel};
 use crate::spoof::SpoofDetector;
+
+pub struct Particle {
+    pub from: Vec2,
+    pub to: Vec2,
+    pub progress: f32,
+    pub kind: ParticleKind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum ParticleKind {
+    Encrypted,
+    AuthFail,
+    Relay,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NodeRole {
@@ -36,7 +51,10 @@ pub struct MeshNode {
     pub beacon: BeaconService,
     pub ack: AckManager,
     pub outbox: Vec<MeshPacket>,
-    pub inbox: Vec<(MeshPacket, i8, Vec2)>,
+    // (packet, rssi, sender_pos, is_authenticated)
+    pub inbox: Vec<(MeshPacket, i8, Vec2, bool)>,
+    pub last_rx_ok_tick: u64,
+    pub last_auth_fail_tick: u64,
 }
 
 impl MeshNode {
@@ -60,6 +78,8 @@ impl MeshNode {
             ack: AckManager::new(),
             outbox: Vec::new(),
             inbox: Vec::new(),
+            last_rx_ok_tick: 0,
+            last_auth_fail_tick: 0,
         }
     }
 
@@ -80,6 +100,11 @@ pub struct SimContext {
     pub mode: DemoMode,
     pub tick_count: u64,
     pub attacker_active: bool,
+    pub particles: Vec<Particle>,
+    pub packets_encrypted: u64,
+    pub auth_failures: u64,
+    pub spoof_blocks: u64,
+    pub data_packets_relayed: u64,
 }
 
 impl SimContext {
@@ -93,6 +118,11 @@ impl SimContext {
             mode: DemoMode::Auto,
             tick_count: 0,
             attacker_active: true,
+            particles: Vec::new(),
+            packets_encrypted: 0,
+            auth_failures: 0,
+            spoof_blocks: 0,
+            data_packets_relayed: 0,
         };
 
         ctx.nodes.push(MeshNode::new(
@@ -176,13 +206,14 @@ impl SimContext {
     fn deliver_transmissions(&mut self, all_tx: &[(usize, MeshPacket)]) {
         for &(sender_idx, ref packet) in all_tx {
             let sender_pos = self.nodes[sender_idx].pos;
+            let is_authenticated = self.nodes[sender_idx].role != NodeRole::Attacker;
             for (receiver_idx, node) in self.nodes.iter_mut().enumerate() {
                 if receiver_idx == sender_idx {
                     continue;
                 }
                 let rssi = self.rf.calc_rssi(sender_pos, node.pos);
                 if rssi > self.rf.noise_floor {
-                    node.inbox.push((*packet, rssi, sender_pos));
+                    node.inbox.push((*packet, rssi, sender_pos, is_authenticated));
                 }
             }
         }
@@ -191,15 +222,45 @@ impl SimContext {
     fn process_inbound(&mut self) {
         let nodes_len = self.nodes.len();
         for i in 0..nodes_len {
-            let inbox: Vec<(MeshPacket, i8, Vec2)> = self.nodes[i].inbox.drain(..).collect();
-            for (mut pkt, rssi, sender_pos) in inbox {
+            let inbox: Vec<(MeshPacket, i8, Vec2, bool)> =
+                self.nodes[i].inbox.drain(..).collect();
+            for (mut pkt, rssi, sender_pos, is_authenticated) in inbox {
                 let src = pkt.src_node_id;
                 let dst = pkt.dst_node_id;
 
+                if !is_authenticated {
+                    // AEAD tag verification fails for attacker packets (wrong mesh key)
+                    self.auth_failures += 1;
+                    self.nodes[i].last_auth_fail_tick = self.tick_count;
+                    self.events.push(
+                        EventKind::AuthFail,
+                        self.tick_count,
+                        format!(
+                            "Node{} blocked forged ID{} [AEAD]",
+                            self.nodes[i].node_id, src,
+                        ),
+                    );
+                    let detected = self
+                        .spoof
+                        .record(src, sender_pos, self.tick_count, &mut self.events);
+                    if detected {
+                        self.spoof_blocks += 1;
+                    }
+                    self.particles.push(Particle {
+                        from: sender_pos,
+                        to: self.nodes[i].pos,
+                        progress: 0.0,
+                        kind: ParticleKind::AuthFail,
+                    });
+                    continue;
+                }
+
+                // Authenticated packet passes AEAD verification
+                self.packets_encrypted += 1;
+                self.nodes[i].last_rx_ok_tick = self.tick_count;
+
                 self.nodes[i].beacon.handle_inbound(&pkt, rssi);
                 self.nodes[i].path_router.learn_from_packet(src);
-                self.spoof
-                    .record(src, sender_pos, self.tick_count, &mut self.events);
 
                 if self.nodes[i].ack.handle_ack(&pkt).is_some() {
                     continue;
@@ -214,12 +275,18 @@ impl SimContext {
                             EventKind::PacketAccepted,
                             self.tick_count,
                             format!(
-                                "Node{} from Node{}: {} bytes",
+                                "Node{} from Node{}: {} B",
                                 self.nodes[i].node_id,
                                 src,
                                 pkt.payload.len()
                             ),
                         );
+                        self.particles.push(Particle {
+                            from: sender_pos,
+                            to: self.nodes[i].pos,
+                            progress: 0.0,
+                            kind: ParticleKind::Encrypted,
+                        });
                         if dst == self.nodes[i].node_id {
                             let ack_pkt = AckManager::build_ack(
                                 src,
@@ -227,11 +294,13 @@ impl SimContext {
                                 self.nodes[i].node_id,
                                 self.nodes[i].next_seq,
                             );
-                            self.nodes[i].next_seq = self.nodes[i].next_seq.wrapping_add(1);
+                            self.nodes[i].next_seq =
+                                self.nodes[i].next_seq.wrapping_add(1);
                             self.nodes[i].outbox.push(ack_pkt);
                         }
                     }
                     RoutingAction::Forward => {
+                        self.data_packets_relayed += 1;
                         self.events.push(
                             EventKind::PacketRelayed,
                             self.tick_count,
@@ -243,6 +312,12 @@ impl SimContext {
                                 pkt.get_seq()
                             ),
                         );
+                        self.particles.push(Particle {
+                            from: sender_pos,
+                            to: self.nodes[i].pos,
+                            progress: 0.0,
+                            kind: ParticleKind::Relay,
+                        });
                         self.nodes[i].outbox.push(pkt);
                     }
                     RoutingAction::Drop => {}
@@ -252,36 +327,65 @@ impl SimContext {
     }
 
     fn run_attacker(&mut self) {
-        let attacker_idx = match self.nodes.iter().position(|n| n.role == NodeRole::Attacker) {
-            Some(i) => i,
-            None => return,
-        };
+        if !self.attacker_active {
+            return;
+        }
+        let attacker_idx =
+            match self.nodes.iter().position(|n| n.role == NodeRole::Attacker) {
+                Some(i) => i,
+                None => return,
+            };
 
         if self.tick_count % 25 != 0 {
             return;
         }
 
+        // Forge a beacon claiming to be drone 1 or 2 — will fail AEAD at all receivers
         let target_id = if self.tick_count % 50 == 0 { 1u8 } else { 2u8 };
-        let attacker_pos = self.nodes[attacker_idx].pos;
-        self.nodes[attacker_idx].next_seq = self.nodes[attacker_idx].next_seq.wrapping_add(1);
+        let seq = self.nodes[attacker_idx].next_seq;
+        self.nodes[attacker_idx].next_seq =
+            self.nodes[attacker_idx].next_seq.wrapping_add(1);
 
-        for j in 0..self.nodes.len() {
-            if j == attacker_idx {
-                continue;
-            }
-            let rssi = self.rf.calc_rssi(attacker_pos, self.nodes[j].pos);
-            if rssi > self.rf.noise_floor {
-                let detected =
-                    self.spoof
-                        .record(target_id, attacker_pos, self.tick_count, &mut self.events);
-                if detected {
-                    let detail = format!(
-                        "Node{} spoofed by attacker @ ({:.0},{:.0})",
-                        target_id, attacker_pos.x, attacker_pos.y,
-                    );
-                    self.events
-                        .push(EventKind::SpoofDetected, self.tick_count, detail);
-                }
+        let mut payload = [0u8; MESH_PAYLOAD_SIZE];
+        payload[0] = BEACON_MAGIC;
+
+        let forged = MeshPacket {
+            src_node_id: target_id,
+            dst_node_id: BROADCAST_NODE_ID,
+            sequence_num: seq,
+            ttl: 5,
+            via_node_id: target_id,
+            payload,
+        };
+        self.nodes[attacker_idx].outbox.push(forged);
+    }
+
+    fn generate_data_packets(&mut self) {
+        // Drones send telemetry to hub periodically to demonstrate multi-hop routing
+        if self.tick_count % 40 != 20 {
+            return;
+        }
+        let drone_ids: Vec<u8> = self
+            .nodes
+            .iter()
+            .filter(|n| n.role == NodeRole::Drone)
+            .map(|n| n.node_id)
+            .collect();
+        for drone_id in drone_ids {
+            if let Some(idx) = self.nodes.iter().position(|n| n.node_id == drone_id) {
+                let seq = self.nodes[idx].next_seq;
+                self.nodes[idx].next_seq = self.nodes[idx].next_seq.wrapping_add(1);
+                let mut payload = [0u8; MESH_PAYLOAD_SIZE];
+                payload[0] = 0xDA; // telemetry magic
+                let pkt = MeshPacket {
+                    src_node_id: drone_id,
+                    dst_node_id: 0,
+                    sequence_num: seq,
+                    ttl: 5,
+                    via_node_id: drone_id,
+                    payload,
+                };
+                self.nodes[idx].outbox.push(pkt);
             }
         }
     }
@@ -300,6 +404,7 @@ impl SimContext {
             }
         }
 
+        self.generate_data_packets();
         let all_tx = self.collect_transmissions();
         self.deliver_transmissions(&all_tx);
         self.process_inbound();
