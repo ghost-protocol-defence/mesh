@@ -1,7 +1,8 @@
+use crate::cipher::WfbCipher;
 use crate::fec::WfbFecDecoder;
 use crate::proto::{
     compute_max_payload, WfbError, WfbFecConfig, WfbFrameHeader, WfbRxConfig, WfbRxMeta,
-    IEE80211_HEADER_LEN, WFB_FLAG_FEC, WFB_FLAG_HEARTBEAT, WFB_PROTO_VERSION,
+    IEE80211_HEADER_LEN, WFB_FLAG_ENCRYPTED, WFB_FLAG_FEC, WFB_FLAG_HEARTBEAT, WFB_PROTO_VERSION,
 };
 
 use libc::{c_int, poll, pollfd};
@@ -240,6 +241,7 @@ fn radiotap_meta_from_packet(pkt: &[u8]) -> Option<RadiotapMeta> {
 pub struct WfbRx {
     _iface: String,
     ignore_self_injected: bool,
+    stream_id: u32,
 
     max_payload: usize,
 
@@ -256,6 +258,7 @@ pub struct WfbRx {
     pcap: pcap::Capture<pcap::Active>,
 
     fec_decoder: Option<WfbFecDecoder>,
+    cipher: Option<WfbCipher>,
 }
 
 impl WfbRx {
@@ -308,6 +311,7 @@ impl WfbRx {
         Ok(Self {
             _iface: cfg.iface.clone(),
             ignore_self_injected: cfg.ignore_self_injected,
+            stream_id: cfg.stream_id,
             max_payload,
             ring_size,
             ring_count: 0,
@@ -319,6 +323,7 @@ impl WfbRx {
             fd,
             pcap: cap,
             fec_decoder: None,
+            cipher: None,
         })
     }
 
@@ -327,6 +332,18 @@ impl WfbRx {
         let decoder = WfbFecDecoder::new(fec_config)?;
         self.fec_decoder = Some(decoder);
         Ok(())
+    }
+
+    pub fn enable_encryption(&mut self, key: &[u8; 32]) {
+        self.cipher = Some(WfbCipher::new(key));
+    }
+
+    fn decrypt_if_encrypted(&self, payload: &[u8], meta: &WfbRxMeta) -> Option<Vec<u8>> {
+        if (meta.flags & WFB_FLAG_ENCRYPTED) == 0 {
+            return Some(payload.to_vec());
+        }
+        let cipher = self.cipher.as_ref()?;
+        cipher.decrypt(payload, self.stream_id, meta.seq).ok()
     }
 
     fn enqueue_decoded(&mut self, payload: &[u8], meta: &WfbRxMeta) {
@@ -383,7 +400,9 @@ impl WfbRx {
         if let Some(ref mut dec) = self.fec_decoder {
             let expired = dec.drain_expired();
             for (pl, m) in expired {
-                self.enqueue_decoded(&pl, &m);
+                if let Some(decrypted) = self.decrypt_if_encrypted(&pl, &m) {
+                    self.enqueue_decoded(&decrypted, &m);
+                }
             }
         }
         Ok(())
@@ -466,11 +485,15 @@ impl WfbRx {
             if let Some(ref mut dec) = self.fec_decoder {
                 let decoded = dec.feed_shard(payload, &meta);
                 for (pl, m) in decoded {
-                    self.enqueue_decoded(&pl, &m);
+                    if let Some(decrypted) = self.decrypt_if_encrypted(&pl, &m) {
+                        self.enqueue_decoded(&decrypted, &m);
+                    }
                 }
             }
         } else {
-            self.enqueue_decoded(payload, &meta);
+            if let Some(decrypted) = self.decrypt_if_encrypted(payload, &meta) {
+                self.enqueue_decoded(&decrypted, &meta);
+            }
         }
         Ok(())
     }
