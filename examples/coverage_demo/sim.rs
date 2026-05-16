@@ -203,23 +203,6 @@ impl CoverageSim {
     fn collect_transmissions(&mut self) -> Vec<(usize, MeshPacket)> {
         let mut all_tx: Vec<(usize, MeshPacket)> = Vec::new();
         for (i, node) in self.nodes.iter_mut().enumerate() {
-            if let Some(mut beacon) = node.beacon.tick() {
-                beacon.set_seq(node.next_seq);
-                node.next_seq = node.next_seq.wrapping_add(1);
-                all_tx.push((i, beacon));
-            }
-            for (payload, dst, ack_seq) in node.ack.tick() {
-                let mut retry = MeshPacket {
-                    src_node_id: node.node_id,
-                    dst_node_id: dst,
-                    sequence_num: ack_seq,
-                    ttl: 10,
-                    via_node_id: node.node_id,
-                    payload,
-                };
-                retry.set_seq(ack_seq);
-                all_tx.push((i, retry));
-            }
             all_tx.extend(node.outbox.drain(..).map(|pkt| (i, pkt)));
         }
         all_tx
