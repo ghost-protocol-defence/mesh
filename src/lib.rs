@@ -1,4 +1,3 @@
-mod channel;
 pub mod cipher;
 mod fec;
 pub mod ffi;
@@ -7,7 +6,6 @@ mod proto;
 mod rx;
 mod tx;
 
-pub use channel::ChannelManager;
 pub use cipher::WfbCipher;
 pub use fec::WfbFecEncoder;
 pub use proto::{

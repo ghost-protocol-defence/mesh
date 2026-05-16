@@ -75,6 +75,7 @@ impl Router {
 
         if packet.ttl > 1 {
             packet.ttl -= 1;
+            packet.via_node_id = local_node_id;
             RoutingAction::Forward
         } else {
             RoutingAction::Drop
@@ -87,7 +88,8 @@ impl Router {
         buf[1] = packet.dst_node_id;
         buf[2..6].copy_from_slice(&packet.get_seq().to_le_bytes());
         buf[6] = packet.ttl;
-        buf[7..].copy_from_slice(&packet.payload);
+        buf[7] = packet.via_node_id;
+        buf[8..].copy_from_slice(&packet.payload);
         buf
     }
 }
@@ -102,6 +104,7 @@ mod tests {
             dst_node_id: dst,
             sequence_num: 100,
             ttl,
+            via_node_id: 1,
             payload: [0u8; 512],
         }
     }
@@ -168,6 +171,8 @@ mod tests {
         assert_eq!(action, RoutingAction::Drop);
     }
 
+    use crate::mesh::protocol::deserialize_mesh_packet;
+
     #[test]
     fn forward_serialize_roundtrip() {
         let router = Router::new();
@@ -176,6 +181,47 @@ mod tests {
         assert_eq!(bytes[0], 1);
         assert_eq!(bytes[1], 3);
         assert_eq!(bytes[6], 5);
+        assert_eq!(bytes[7], 1, "via_node_id at byte offset 7");
         assert_eq!(bytes.len(), MESH_FRAME_SIZE);
+
+        let deser = deserialize_mesh_packet(&bytes).unwrap();
+        assert_eq!(deser.via_node_id, 1);
+    }
+
+    #[test]
+    fn forward_via_survives_multihop() {
+        // Gamma(3)→Beta(2) through Alpha(1):
+        //   Gamma creates (src=3,dst=2,via=3,ttl=10)
+        //   Alpha forwards → via=1, ttl=9. Serialize → deserialize.
+        //   Beta receives → Accept (dst=2). via=1 confirms multi-hop.
+
+        let mut pkt = MeshPacket {
+            src_node_id: 3,
+            dst_node_id: 2,
+            sequence_num: 1,
+            ttl: 10,
+            via_node_id: 3,
+            payload: [0u8; 512],
+        };
+
+        let router = Router::new();
+        let action = router.process(&mut pkt, 1);
+        assert_eq!(action, RoutingAction::Forward);
+        assert_eq!(pkt.via_node_id, 1, "via set to forwarder (Alpha)");
+        assert_eq!(pkt.ttl, 9, "ttl decremented");
+
+        let bytes = router.serialize(&pkt);
+        let received = deserialize_mesh_packet(&bytes).unwrap();
+        assert_eq!(received.via_node_id, 1, "via survives wire roundtrip");
+
+        let beta_router = Router::new();
+        let action2 = beta_router.process(&mut received.clone(), 2);
+        assert_eq!(
+            action2,
+            RoutingAction::Accept,
+            "Beta accepts packet destined to it"
+        );
+
+        assert_ne!(received.via_node_id, pkt.src_node_id);
     }
 }

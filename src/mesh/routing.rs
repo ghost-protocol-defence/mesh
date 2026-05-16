@@ -169,6 +169,7 @@ impl RoutingService {
             dst_node_id: BROADCAST_NODE_ID,
             sequence_num: 0,
             ttl: 1,
+            via_node_id: self.local_node_id,
             payload,
         })
     }
@@ -249,6 +250,7 @@ mod tests {
             dst_node_id: BROADCAST_NODE_ID,
             sequence_num: ogm_seq as u32,
             ttl: 1,
+            via_node_id: src,
             payload,
         }
     }
@@ -284,6 +286,7 @@ mod tests {
             dst_node_id: BROADCAST_NODE_ID,
             sequence_num: 10,
             ttl: 1,
+            via_node_id: 3,
             payload,
         };
         let result = svc.handle_ogm(&beacon, -70);
@@ -341,6 +344,7 @@ mod tests {
             dst_node_id: BROADCAST_NODE_ID,
             sequence_num: 1,
             ttl: 1,
+            via_node_id: 3,
             payload,
         };
         assert!(svc.handle_ogm(&pkt, -70).is_none());

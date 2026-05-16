@@ -200,6 +200,7 @@ impl RelaySim {
                     dst_node_id: 255,
                     sequence_num: gen_range(1000, 9999),
                     ttl: 5,
+                    via_node_id: self.spoofer.target_id,
                     payload: [0u8; 512],
                 };
                 node.inbox.push((spoof_pkt, rssi, self.spoofer.pos));
@@ -224,6 +225,7 @@ impl RelaySim {
                     dst_node_id: dst,
                     sequence_num: ack_seq,
                     ttl: 10,
+                    via_node_id: node.node_id,
                     payload,
                 };
                 retry.set_seq(ack_seq);
@@ -351,6 +353,7 @@ impl RelaySim {
                 dst_node_id: dst,
                 sequence_num: self.base_heartbeat_seq,
                 ttl: 5,
+                via_node_id: 0,
                 payload: [0u8; 512],
             };
             pkt.set_seq(self.base_heartbeat_seq);

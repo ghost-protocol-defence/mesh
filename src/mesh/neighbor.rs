@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::mesh::protocol::{MeshPacket, BEACON_MAGIC, BROADCAST_NODE_ID};
 
-const BEACON_INTERVAL: Duration = Duration::from_secs(1);
+const BEACON_INTERVAL: Duration = Duration::from_secs(3);
 const STALE_TIMEOUT: Duration = Duration::from_secs(5);
 const RSSI_WINDOW_SIZE: usize = 10;
 
@@ -219,6 +219,7 @@ impl BeaconService {
             dst_node_id: BROADCAST_NODE_ID,
             sequence_num: seq,
             ttl: 1,
+            via_node_id: self.local_node_id,
             payload,
         })
     }
@@ -333,6 +334,7 @@ mod tests {
             dst_node_id: BROADCAST_NODE_ID,
             sequence_num: 1,
             ttl: 1,
+            via_node_id: 3,
             payload,
         };
         svc.handle_inbound(&pkt, -75);
@@ -349,6 +351,7 @@ mod tests {
             dst_node_id: BROADCAST_NODE_ID,
             sequence_num: 1,
             ttl: 1,
+            via_node_id: 7,
             payload,
         };
         svc.handle_inbound(&pkt, -75);

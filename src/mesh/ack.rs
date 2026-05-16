@@ -40,7 +40,7 @@ impl AckManager {
         if packet.payload[0] != ACK_MAGIC {
             return None;
         }
-        let src = packet.payload[1];
+        let src = packet.src_node_id;
         let ack_seq = u32::from_le_bytes([
             packet.payload[2],
             packet.payload[3],
@@ -67,6 +67,7 @@ impl AckManager {
             dst_node_id: original_dst,
             sequence_num: tx_seq,
             ttl: 1,
+            via_node_id: ack_sender,
             payload,
         }
     }
@@ -133,6 +134,7 @@ mod tests {
             dst_node_id: 7,
             sequence_num: 1,
             ttl: 1,
+            via_node_id: 3,
             payload,
         };
         assert!(ack.handle_ack(&pkt).is_none());

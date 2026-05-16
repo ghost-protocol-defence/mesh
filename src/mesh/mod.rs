@@ -9,8 +9,8 @@ pub use ack::AckManager;
 pub use neighbor::{BeaconService, LinkState, NeighborEntry, NeighborTable};
 pub use path::PathRouter;
 pub use protocol::{
-    deserialize_mesh_packet, DroneState, MeshPacket, ACK_MAGIC, BROADCAST_NODE_ID, MESH_FRAME_SIZE,
-    MESH_PAYLOAD_SIZE,
+    deserialize_mesh_packet, DroneState, MeshPacket, ACK_MAGIC, BEACON_MAGIC, BROADCAST_NODE_ID,
+    MESH_FRAME_SIZE,
 };
 pub use router::{DedupCache, Router, RoutingAction};
 pub use routing::{RouteEntry, RoutingService, RoutingTable};
