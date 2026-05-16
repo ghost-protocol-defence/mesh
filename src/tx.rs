@@ -221,18 +221,23 @@ impl WfbTx {
             if let Some(shards) = enc.flush() {
                 let base = self.fec_seq_base;
                 for (pos, shard) in shards.iter().enumerate() {
-                    let flags = WFB_FLAG_FEC
-                        | if pos >= crate::proto::FEC_DATA_SHARDS {
-                            WFB_FLAG_FEC_PARITY
-                        } else {
-                            0
+                    let shard_seq = base + pos as u32;
+                    let mut flags = WFB_FLAG_FEC;
+                    if pos >= crate::proto::FEC_DATA_SHARDS {
+                        flags |= WFB_FLAG_FEC_PARITY;
+                    }
+                    if pos == crate::proto::FEC_TOTAL_SHARDS - 1 {
+                        flags |= WFB_FLAG_FEC_BLOCK_END;
+                    }
+                    let (tx_payload, tx_flags) = if let Some(ref cipher) = self.cipher {
+                        match cipher.encrypt(shard, self.stream_id, shard_seq) {
+                            Ok(enc) => (enc, flags | WFB_FLAG_ENCRYPTED),
+                            Err(_) => (shard.clone(), flags),
                         }
-                        | if pos == crate::proto::FEC_TOTAL_SHARDS - 1 {
-                            WFB_FLAG_FEC_BLOCK_END
-                        } else {
-                            0
-                        };
-                    let _ = self.send_raw(shard, base + pos as u32, flags);
+                    } else {
+                        (shard.clone(), flags)
+                    };
+                    let _ = self.send_raw(&tx_payload, shard_seq, tx_flags);
                 }
                 self.fec_seq_base = base + crate::proto::FEC_TOTAL_SHARDS as u32;
             }
@@ -245,18 +250,23 @@ impl WfbTx {
             if let Some(shards) = enc.flush() {
                 let base = self.fec_seq_base;
                 for (pos, shard) in shards.iter().enumerate() {
-                    let flags = WFB_FLAG_FEC
-                        | if pos >= crate::proto::FEC_DATA_SHARDS {
-                            WFB_FLAG_FEC_PARITY
-                        } else {
-                            0
+                    let shard_seq = base + pos as u32;
+                    let mut flags = WFB_FLAG_FEC;
+                    if pos >= crate::proto::FEC_DATA_SHARDS {
+                        flags |= WFB_FLAG_FEC_PARITY;
+                    }
+                    if pos == crate::proto::FEC_TOTAL_SHARDS - 1 {
+                        flags |= WFB_FLAG_FEC_BLOCK_END;
+                    }
+                    let (tx_payload, tx_flags) = if let Some(ref cipher) = self.cipher {
+                        match cipher.encrypt(shard, self.stream_id, shard_seq) {
+                            Ok(enc) => (enc, flags | WFB_FLAG_ENCRYPTED),
+                            Err(_) => (shard.clone(), flags),
                         }
-                        | if pos == crate::proto::FEC_TOTAL_SHARDS - 1 {
-                            WFB_FLAG_FEC_BLOCK_END
-                        } else {
-                            0
-                        };
-                    let _ = self.send_raw(shard, base + pos as u32, flags);
+                    } else {
+                        (shard.clone(), flags)
+                    };
+                    let _ = self.send_raw(&tx_payload, shard_seq, tx_flags);
                 }
                 self.fec_seq_base = base + crate::proto::FEC_TOTAL_SHARDS as u32;
             }
@@ -323,30 +333,39 @@ impl WfbTx {
             )));
         }
 
-        let (wire_payload, wire_flags) = if let Some(ref cipher) = self.cipher {
-            let encrypted = cipher.encrypt(payload, self.stream_id, seq)?;
-            (encrypted, WFB_FLAG_ENCRYPTED)
-        } else {
-            (payload.to_vec(), 0u8)
-        };
-
         if let Some(ref mut enc) = self.fec_encoder {
-            if let Some(shards) = enc.feed(wire_payload, seq) {
+            // Feed raw (unencrypted) payload to FEC encoder
+            if let Some(shards) = enc.feed(payload.to_vec(), seq) {
                 let base = self.fec_seq_base;
                 for (pos, shard) in shards.iter().enumerate() {
-                    let mut flags = WFB_FLAG_FEC | wire_flags;
+                    let shard_seq = base + pos as u32;
+                    let mut flags = WFB_FLAG_FEC;
                     if pos >= crate::proto::FEC_DATA_SHARDS {
                         flags |= WFB_FLAG_FEC_PARITY;
                     }
                     if pos == crate::proto::FEC_TOTAL_SHARDS - 1 {
                         flags |= WFB_FLAG_FEC_BLOCK_END;
                     }
-                    self.send_raw(shard, base + pos as u32, flags)?;
+                    // Encrypt each shard individually using its own seq
+                    let (tx_payload, tx_flags) = if let Some(ref cipher) = self.cipher {
+                        let enc = cipher.encrypt(shard, self.stream_id, shard_seq)?;
+                        (enc, flags | WFB_FLAG_ENCRYPTED)
+                    } else {
+                        (shard.clone(), flags)
+                    };
+                    self.send_raw(&tx_payload, shard_seq, tx_flags)?;
                 }
                 self.fec_seq_base = base + crate::proto::FEC_TOTAL_SHARDS as u32;
             }
             Ok(())
         } else {
+            // No FEC: encrypt the whole payload, send as single frame
+            let (wire_payload, wire_flags) = if let Some(ref cipher) = self.cipher {
+                let encrypted = cipher.encrypt(payload, self.stream_id, seq)?;
+                (encrypted, WFB_FLAG_ENCRYPTED)
+            } else {
+                (payload.to_vec(), 0u8)
+            };
             self.send_raw(&wire_payload, seq, wire_flags)
         }
     }

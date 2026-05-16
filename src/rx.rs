@@ -483,11 +483,23 @@ impl WfbRx {
             self.enqueue_decoded(payload, &meta);
         } else if (sh.flags & WFB_FLAG_FEC) != 0 {
             if let Some(ref mut dec) = self.fec_decoder {
-                let decoded = dec.feed_shard(payload, &meta);
-                for (pl, m) in decoded {
-                    if let Some(decrypted) = self.decrypt_if_encrypted(&pl, &m) {
-                        self.enqueue_decoded(&decrypted, &m);
+                // Decrypt shard BEFORE FEC decode using the shard's own seq
+                let shard_data = if (meta.flags & WFB_FLAG_ENCRYPTED) != 0 {
+                    if let Some(ref cipher) = self.cipher {
+                        match cipher.decrypt(payload, self.stream_id, meta.seq) {
+                            Ok(plain) => plain,
+                            Err(_) => return Ok(()),
+                        }
+                    } else {
+                        return Ok(());
                     }
+                } else {
+                    payload.to_vec()
+                };
+                meta.flags &= !WFB_FLAG_ENCRYPTED;
+                let decoded = dec.feed_shard(&shard_data, &meta);
+                for (pl, m) in decoded {
+                    self.enqueue_decoded(&pl, &m);
                 }
             }
         } else {
