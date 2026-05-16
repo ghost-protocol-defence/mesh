@@ -30,3 +30,4 @@ python/.venv/
 
 examples_c/*
 !examples_c/*.*
+start_radio.fish

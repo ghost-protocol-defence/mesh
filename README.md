@@ -117,22 +117,71 @@ Useful knobs:
 - `--tx-interval-us` (default `0`, as fast as possible)
 - `--report-ms` (default `1000`)
 
-### `path_demo` — 6-node OGM route visualization (simulated)
+### `visual_demo` — mesh simulation with spoof detection
 
-Requires a display (macroquad GUI). No radio needed — runs a fixed-topology simulation with 6 nodes
-(Beta, Alpha, Hop1, Hop2, AltRelay, Base) linked by a signal-quality matrix. Foil simulation (keys 1-6)
-adds 30 dB penalty to a node's links to trigger automatic OGM-based re-routing.
+Interactive 2-D simulation of a WFB mesh: 1 hub, 2 drones, and a spoofing attacker node. No hardware required.
 
 ```bash
-cargo run --release --example path_demo
+make sim
+# or
+cargo run --example visual_demo
 ```
 
-Controls:
+**What is shown**
 
-- Keys `1`–`6` — toggle foil on each node
-- `R` — reset simulation
+- Nodes rendered on a 1000×600 grid; RF links colored by RSSI (green = strong, red = weak/absent)
+- Active jamming zones drawn as red circles with attenuation label
+- Attacker node (purple) tries to spoof drone IDs every 25 ticks; detected spoofs appear in the event log
+- Right panel: live event log (LINK / FWD / RX / SPOOF)
+- Bottom bar: current mode, tick counter, active jam-zone count, per-node position and RSSI-to-hub
 
-Shows real-time route discovery, RSSI-colored link quality, and animated packet bursts.
+**Controls**
+
+| Key | Action |
+|-----|--------|
+| `P` | Toggle pause / auto |
+| `A` | Switch to auto mode (nodes move autonomously) |
+| `G` | Switch to gamepad mode (manual steering) |
+| `R` | Reset simulation |
+| `1` / `2` / `3` | Toggle jamming zone on/off |
+| `F1` | Toggle attacker active / inactive |
+
+In gamepad mode: `WASD` steers Drone 1, arrow keys steer Drone 2. Gamepad left-sticks also work (player 0 → Drone 1, player 1 → Drone 2).
+
+---
+
+### `coverage_demo` — autonomous area coverage mesh
+
+Simulation focused on coverage mapping: 2 manually-steerable nodes and 8 autonomous coverage nodes that sweep assigned zones in a lawnmower pattern. No hardware required.
+
+```bash
+make sim-c
+# or
+cargo run --example coverage_demo
+```
+
+**What is shown**
+
+- 1000×800 grid with a green heatmap of cells that have been visited by coverage nodes
+- Zone boundaries shown as faint rectangles
+- Coverage nodes (green, labeled COV) execute zone sweeps automatically
+- Controllable nodes (cyan, labeled CTRL) follow random waypoints unless overridden by input
+- Right panel: coverage percentage, tick, node table with role / position / neighbor-link count
+- Bottom bar: coverage %, tick, pause indicator, controls hint
+
+**Controls**
+
+| Key | Action |
+|-----|--------|
+| `P` | Toggle pause |
+| `R` | Reset simulation |
+| `1` / `2` / `3` | Toggle jamming zone on/off |
+| `WASD` | Steer CTRL node 0 |
+| Arrow keys | Steer CTRL node 1 |
+
+Gamepad left-sticks also work: player 0 → CTRL node 0, player 1 → CTRL node 1.
+
+---
 
 ## Sniffing wfb_rs traffic with tcpdump
 

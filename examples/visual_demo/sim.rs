@@ -79,6 +79,7 @@ pub struct SimContext {
     pub events: EventBus,
     pub mode: DemoMode,
     pub tick_count: u64,
+    pub attacker_active: bool,
 }
 
 impl SimContext {
@@ -91,6 +92,7 @@ impl SimContext {
             events,
             mode: DemoMode::Auto,
             tick_count: 0,
+            attacker_active: true,
         };
 
         ctx.nodes.push(MeshNode::new(
@@ -121,6 +123,12 @@ impl SimContext {
         ctx.rf
             .jamming_zones
             .push(JamZone::new(Vec2::new(500.0, 300.0), 100.0, 40.0));
+        ctx.rf
+            .jamming_zones
+            .push(JamZone::new(Vec2::new(200.0, 180.0), 90.0, 35.0));
+        ctx.rf
+            .jamming_zones
+            .push(JamZone::new(Vec2::new(780.0, 420.0), 110.0, 45.0));
 
         ctx
     }
@@ -296,7 +304,7 @@ impl SimContext {
         self.deliver_transmissions(&all_tx);
         self.process_inbound();
 
-        if self.mode == DemoMode::Auto {
+        if self.attacker_active {
             self.run_attacker();
         }
 
