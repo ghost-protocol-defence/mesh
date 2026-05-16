@@ -3,6 +3,7 @@ mod neighbor;
 mod path;
 mod protocol;
 mod router;
+mod routing;
 
 pub use ack::AckManager;
 pub use neighbor::{BeaconService, NeighborEntry, NeighborTable};
@@ -12,3 +13,4 @@ pub use protocol::{
     MESH_PAYLOAD_SIZE,
 };
 pub use router::{DedupCache, Router, RoutingAction};
+pub use routing::{RouteEntry, RoutingService, RoutingTable};
