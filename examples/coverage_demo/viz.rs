@@ -88,7 +88,7 @@ fn draw_links(sim: &CoverageSim) {
         for j in (i + 1)..sim.nodes.len() {
             let a = &sim.nodes[i];
             let b = &sim.nodes[j];
-            let rssi = sim.rf.calc_rssi(a.pos, b.pos);
+            let rssi = sim.channel.rf.calc_rssi(a.pos, b.pos);
             if rssi <= -95 {
                 continue;
             }
@@ -173,7 +173,7 @@ fn draw_info_panel(sim: &CoverageSim) {
             .nodes
             .iter()
             .filter(|other| other.node_id != node.node_id)
-            .filter(|other| sim.rf.calc_rssi(node.pos, other.pos) > -90)
+            .filter(|other| sim.channel.rf.calc_rssi(node.pos, other.pos) > -90)
             .count();
         draw_text(
             &format!("{:<3} {}  ({:>4.0},{:>4.0})  {}", node.node_id, role_str, node.pos.x, node.pos.y, neighbor_count),
@@ -267,7 +267,7 @@ pub fn render(sim: &CoverageSim, paused: bool) {
     draw_grid_background();
     draw_coverage_heatmap(sim);
     draw_zone_boundaries();
-    draw_jamming_zones(&sim.rf.jamming_zones);
+    draw_jamming_zones(&sim.channel.rf.jamming_zones);
     draw_links(sim);
     for node in &sim.nodes {
         draw_node(node);

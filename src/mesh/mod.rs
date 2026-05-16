@@ -1,4 +1,5 @@
 mod ack;
+pub mod engine;
 mod neighbor;
 mod path;
 mod protocol;
@@ -14,3 +15,8 @@ pub use protocol::{
 };
 pub use router::{DedupCache, Router, RoutingAction};
 pub use routing::{RouteEntry, RoutingService, RoutingTable};
+pub use engine::{
+    NodeActor, ForwardPolicy, StepOutput,
+    BEACON_INTERVAL_TICKS, NEIGHBOR_STALE_TICKS,
+    aloha_deliver, node_distance, rssi_at_distance,
+};
