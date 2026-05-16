@@ -1,4 +1,8 @@
 pub const MESH_PAYLOAD_SIZE: usize = 512;
+pub const BEACON_MAGIC: u8 = 0xBE;
+#[allow(dead_code)]
+pub const ACK_MAGIC: u8 = 0xAC;
+pub const BROADCAST_NODE_ID: u8 = 255;
 #[allow(dead_code)]
 const MESH_HEADER_SIZE: usize = 7;
 #[allow(dead_code)]
