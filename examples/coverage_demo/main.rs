@@ -1,5 +1,6 @@
 mod coverage;
 mod movement;
+mod radio;
 mod rf;
 mod sim;
 mod viz;
@@ -60,8 +61,8 @@ async fn main() {
                 _ => unreachable!(),
             };
             if is_key_pressed(key) && !last_jam_key[i] {
-                if i < sim.rf.jamming_zones.len() {
-                    sim.rf.jamming_zones[i].active = !sim.rf.jamming_zones[i].active;
+                if i < sim.channel.rf.jamming_zones.len() {
+                    sim.channel.rf.jamming_zones[i].active = !sim.channel.rf.jamming_zones[i].active;
                 }
             }
             last_jam_key[i] = is_key_down(key);
