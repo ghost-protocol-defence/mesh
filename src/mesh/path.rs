@@ -86,7 +86,7 @@ mod tests {
     fn path_router_with_neighbors(neighbor_ids: &[u8]) -> PathRouter {
         let table = Arc::new(NeighborTable::new());
         for &id in neighbor_ids {
-            table.upsert(id, -70);
+            table.upsert(id, -70, 1);
         }
         PathRouter::new(table)
     }
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn learn_from_packet_uses_direct_neighbor() {
         let table = Arc::new(NeighborTable::new());
-        table.upsert(8, -65);
+        table.upsert(8, -65, 1);
         let pr = PathRouter::new(table);
         pr.learn_from_packet(8);
         assert_eq!(pr.route(8, 5, 1), RoutingAction::Forward);

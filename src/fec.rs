@@ -116,6 +116,7 @@ struct FecBlock {
     count: usize,
     started_at: Instant,
     seen_block_end: bool,
+    encrypted: bool,
 }
 
 impl FecBlock {
@@ -126,11 +127,15 @@ impl FecBlock {
             count: 0,
             started_at: Instant::now(),
             seen_block_end: false,
+            encrypted: false,
         }
     }
 
     fn insert(&mut self, pos: usize, shard: Shard) {
         if pos < FEC_TOTAL_SHARDS && self.shards[pos].is_none() {
+            if (shard.meta.flags & crate::proto::WFB_FLAG_ENCRYPTED) != 0 {
+                self.encrypted = true;
+            }
             self.shards[pos] = Some(shard);
             self.count += 1;
         }
@@ -281,7 +286,7 @@ impl WfbFecDecoder {
             let actual_len = actual_len.min(shard_data.len().saturating_sub(2));
             let payload = shard_data[2..2 + actual_len].to_vec();
             let seq = block.block_seq + i as u32;
-            let meta = match block.shards[i].as_ref() {
+            let mut meta = match block.shards[i].as_ref() {
                 Some(s) => s.meta,
                 None => {
                     let mut m = WfbRxMeta::default();
@@ -289,6 +294,9 @@ impl WfbFecDecoder {
                     m
                 }
             };
+            if block.encrypted {
+                meta.flags |= crate::proto::WFB_FLAG_ENCRYPTED;
+            }
             out.push((payload, meta));
         }
 
