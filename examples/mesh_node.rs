@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use wfb_rs::{
     mesh::{
-        AckManager, BeaconService, MeshPacket, PathRouter, Router, RoutingAction, BROADCAST_NODE_ID,
+        AckManager, BeaconService, MeshPacket, PathRouter, Router, RoutingAction, RoutingService,
+        BROADCAST_NODE_ID,
     },
     WfbRx, WfbRxConfig, WfbTx, WfbTxConfig, WFB_FRAME_TYPE_DATA,
 };
@@ -63,6 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let router = Router::new();
     let neighbor_table = Arc::new(wfb_rs::mesh::NeighborTable::new());
     let mut beacon_svc = BeaconService::with_table(args.node_id, neighbor_table.clone());
+    let mut routing_svc = RoutingService::new(args.node_id);
     let ack_mgr = AckManager::new();
     let path_router = PathRouter::new(neighbor_table);
 
@@ -94,6 +96,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                     beacon_svc.handle_inbound(&pkt, meta.rssi[0]);
                     path_router.learn_from_packet(src);
+
+                    if let Some(ogm_fwd) = routing_svc.handle_ogm(&pkt, meta.rssi[0]) {
+                        let mut fwd = ogm_fwd;
+                        fwd.set_seq(mesh_seq);
+                        mesh_seq = mesh_seq.wrapping_add(1);
+                        let bytes = router.serialize(&fwd);
+                        tx.send(&bytes, wfb_seq)?;
+                        wfb_seq = wfb_seq.wrapping_add(1);
+                        if args.print_rssi {
+                            eprintln!(
+                                "[{node_name}] OGM fwd originator={} rssi={}",
+                                fwd.payload[1], meta.rssi[0]
+                            );
+                        }
+                    }
 
                     if let Some(_) = ack_mgr.handle_ack(&pkt) {
                         continue;
@@ -130,16 +147,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         RoutingAction::Forward => {
+                            let has_route = routing_svc
+                                .table()
+                                .read()
+                                .map(|t| t.lookup(dst).is_some())
+                                .unwrap_or(false);
                             match path_router.route(pkt.get_dst(), args.node_id, pkt.get_ttl()) {
                                 RoutingAction::Forward => {
                                     let bytes = router.serialize(&pkt);
                                     tx.send(&bytes, wfb_seq)?;
                                     wfb_seq = wfb_seq.wrapping_add(1);
                                     if args.print_rssi {
+                                        let route_hint =
+                                            if has_route { " routed" } else { " flood" };
                                         eprintln!(
-                                            "[{node_name}] FWD from={src} dst={dst} seq={pkt_seq} ttl={} rssi={}",
+                                            "[{node_name}] FWD from={src} dst={dst} seq={pkt_seq} ttl={} rssi={}{}",
                                             pkt.get_ttl(),
-                                            meta.rssi[0]
+                                            meta.rssi[0],
+                                            route_hint,
                                         );
                                     }
                                 }
@@ -161,6 +186,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         if let Some(mut beacon) = beacon_svc.tick() {
+            routing_svc.embed_ogm(&mut beacon.payload);
             beacon.set_seq(mesh_seq);
             mesh_seq = mesh_seq.wrapping_add(1);
             let bytes = router.serialize(&beacon);
@@ -236,6 +262,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         path_router.evict_stale();
+        routing_svc.evict_stale();
 
         if last_status.elapsed() >= status_interval {
             let neighbors = beacon_svc.table().snapshot();
@@ -247,6 +274,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(|n| format!("Node{}({}dBm)", n.node_id, n.rssi))
                     .collect();
                 eprintln!("[{node_name}] status: neighbors=[{}]", desc.join(", "));
+            }
+            let routes = routing_svc
+                .table()
+                .read()
+                .map(|t| t.snapshot())
+                .unwrap_or_default();
+            if !routes.is_empty() {
+                let route_desc: Vec<String> = routes
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "dst={} via={} metric={}dBm hops={}",
+                            r.destination, r.nexthop, r.metric, r.hop_count
+                        )
+                    })
+                    .collect();
+                eprintln!("[{node_name}] routes=[{}]", route_desc.join(", "));
             }
             last_status = Instant::now();
         }
