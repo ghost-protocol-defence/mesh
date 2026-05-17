@@ -7,6 +7,10 @@ mod router;
 mod routing;
 
 pub use ack::AckManager;
+pub use engine::{
+    aloha_deliver, node_distance, rssi_at_distance, ForwardPolicy, NodeActor, StepOutput,
+    BEACON_INTERVAL_TICKS, NEIGHBOR_STALE_TICKS,
+};
 pub use neighbor::{BeaconService, LinkState, NeighborEntry, NeighborTable};
 pub use path::PathRouter;
 pub use protocol::{
@@ -15,8 +19,3 @@ pub use protocol::{
 };
 pub use router::{DedupCache, Router, RoutingAction};
 pub use routing::{RouteEntry, RoutingService, RoutingTable};
-pub use engine::{
-    NodeActor, ForwardPolicy, StepOutput,
-    BEACON_INTERVAL_TICKS, NEIGHBOR_STALE_TICKS,
-    aloha_deliver, node_distance, rssi_at_distance,
-};
